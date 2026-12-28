@@ -133,6 +133,11 @@
       margin-bottom: 20px;
       align-items: start;
     }
+    .detalle-values-box { margin-bottom: 16px; }
+    .detalle-values-box h3 { margin-bottom: 6px; }
+    .detalle-values-box p { font-size: .75rem; color: var(--muted); margin: 0 0 10px; }
+    #table-detalle-valores { min-width: 760px; }
+    #table-detalle-valores .sin-fecha { color: var(--yellow); }
     .detalle-col {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -755,6 +760,13 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="add-btn" style="margin:0;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="openFundPriceRefresh()">↻ Actualizar valores</button>
           <button class="add-btn" style="margin:0" onclick="openModal()">+ Añadir posición</button>
+        </div>
+      </div>
+      <div class="table-box detalle-values-box">
+        <h3>Valor actual de los fondos</h3>
+        <p>Precio de cada participación y fecha de la última actualización. Si no hay fecha, o es antigua, conviene actualizar.</p>
+        <div style="overflow-x:auto">
+          <table id="table-detalle-valores"></table>
         </div>
       </div>
       <div id="detalle-board" class="detalle-board"></div>
@@ -2981,7 +2993,10 @@ function renderFundPriceRefreshTable() {
   const tbl = document.getElementById('price-refresh-table');
   if (!tbl) return;
   if (!priceRefreshRows.length) {
-    tbl.innerHTML = '<tbody><tr><td style="color:var(--muted);padding:16px 0">No hay fondos activos para actualizar.</td></tr></tbody>';
+    const msg = priceRefreshBusy
+      ? 'Cargando tus fondos…'
+      : 'No hay fondos activos para actualizar.';
+    tbl.innerHTML = `<tbody><tr><td style="color:var(--muted);padding:16px 0">${msg}</td></tr></tbody>`;
     return;
   }
   tbl.innerHTML = `<thead><tr>
@@ -3054,7 +3069,34 @@ async function openFundPriceRefresh() {
   if (status) status.textContent = 'Buscando cotizaciones en internet…';
   renderFundPriceRefreshTable();
 
+  if (!positions.length) positions = loadPositions();
   const candidates = positions.filter(isFundPriceRefreshCandidate);
+  if (!candidates.length) {
+    priceRefreshBusy = false;
+    if (status) status.textContent = 'No hay fondos activos cargados. Espera a que termine la sincronización y vuelve a pulsar Actualizar valores.';
+    renderFundPriceRefreshTable();
+    return;
+  }
+  // Mostrar ya el listado actual mientras llegan las cotizaciones.
+  priceRefreshRows = candidates.map(pos => {
+    const qty = getPositionOpenQty(pos.id) || Number(pos.units) || 0;
+    const currentPrice = currentUnitPriceFromPos(pos, qty);
+    return {
+      id: pos.id,
+      name: pos.name,
+      isin: pos.isin || '',
+      qty,
+      currentValue: Number(pos.value) || 0,
+      currentPrice,
+      foundPrice: NaN,
+      editPrice: Number.isFinite(currentPrice) ? formatUnitPriceInput(currentPrice) : formatUnitPriceInput(Number(pos.value) || 0),
+      include: false,
+      symbol: pos.yahooSymbol || '',
+      error: '',
+      warn: 'Pendiente de cotización',
+    };
+  });
+  renderFundPriceRefreshTable();
   for (let i = 0; i < candidates.length; i++) {
     const pos = candidates[i];
     if (status) status.textContent = `Buscando ${i + 1}/${candidates.length}: ${pos.name}`;
@@ -3098,7 +3140,7 @@ async function openFundPriceRefresh() {
       else row.editPrice = formatUnitPriceInput(row.currentValue);
       if (!(qty > 1e-8)) row.warn = 'Sin participaciones: el campo es el valor total';
     }
-    priceRefreshRows.push(row);
+    priceRefreshRows[i] = row;
     renderFundPriceRefreshTable();
     await new Promise(r => setTimeout(r, 180));
   }
@@ -3119,6 +3161,7 @@ function confirmFundPriceRefresh() {
     const price = parseDecimalInput(row.editPrice);
     if (!Number.isFinite(price) || price < 0) return;
     pos.lastPrice = price;
+    pos.lastPriceAt = new Date().toISOString();
     if (row.symbol) pos.yahooSymbol = row.symbol;
     if (row.qty > 1e-8) {
       pos.units = row.qty;
@@ -4506,12 +4549,60 @@ function renderDetallePosCard(p, { antigua = false } = {}) {
       </div>`;
 }
 
+function formatPriceUpdatedAt(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('es-ES', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function fundUnitPrice(pos) {
+  const qty = getPositionOpenQty(pos.id) || Number(pos.units) || 0;
+  if (qty > 1e-8 && Number(pos.value) > 0) return { qty, price: Number(pos.value) / qty };
+  if (Number(pos.lastPrice) > 0) return { qty, price: Number(pos.lastPrice) };
+  return { qty, price: NaN };
+}
+
+function renderFundValuesList() {
+  const tbl = document.getElementById('table-detalle-valores');
+  if (!tbl) return;
+  const rows = filteredPositions()
+    .filter(p => !isDetalleAntigua(p) && p.tipo !== 'CASH' && !CRYPTO_POSITION_IDS.has(p.id))
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
+  if (!rows.length) {
+    tbl.innerHTML = '<tbody><tr><td style="color:var(--muted);padding:12px 0">No hay fondos activos para mostrar.</td></tr></tbody>';
+    return;
+  }
+  tbl.innerHTML = `<thead><tr>
+      <th>Fondo</th>
+      <th style="text-align:right">Participaciones</th>
+      <th style="text-align:right">Valor por acción</th>
+      <th style="text-align:right">Valor total</th>
+      <th>Última actualización</th>
+    </tr></thead><tbody>${rows.map(p => {
+      const { qty, price } = fundUnitPrice(p);
+      const when = formatPriceUpdatedAt(p.lastPriceAt);
+      return `<tr>
+        <td>${p.name}<div style="font-size:.7rem;color:var(--muted)">${p.isin || '–'} · ${p.broker || '–'}</div></td>
+        <td style="text-align:right">${qty > 1e-8 ? formatDecimalTrim(qty, qtyDecimalsForPosition(p)) : '–'}</td>
+        <td style="text-align:right">${Number.isFinite(price) ? formatUnitPriceInput(price) + ' €' : '–'}</td>
+        <td style="text-align:right"><strong>${fmt(p.value)}</strong></td>
+        <td class="${when ? '' : 'sin-fecha'}">${when || 'Sin fecha'}</td>
+      </tr>`;
+    }).join('')}</tbody>`;
+}
+
 function renderDetalle() {
   const keepId = activeHistoryId;
   hideHistory();
   const fp = filteredPositions();
   const board = document.getElementById('detalle-board');
   if (!board) return;
+  renderFundValuesList();
 
   const activas = fp.filter(p => !isDetalleAntigua(p));
   const antiguas = fp.filter(p => isDetalleAntigua(p))
@@ -7503,9 +7594,13 @@ function savePosition() {
     data.lastPrice = unitPrice;
     data.value = parseFloat((qty * unitPrice).toFixed(2));
     data.units = qty;
+    data.lastPriceAt = new Date().toISOString();
   } else if (qty > 1e-8 && data.value >= 0) {
     data.lastPrice = data.value / qty;
     data.units = qty;
+    data.lastPriceAt = new Date().toISOString();
+  } else if (editing && Number(editing.value) !== Number(data.value)) {
+    data.lastPriceAt = new Date().toISOString();
   }
 
   if (editId) {
