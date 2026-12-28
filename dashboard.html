@@ -364,8 +364,26 @@
     }
     #modal {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      padding: 24px; width: 420px; max-width: 95vw;
+      padding: 24px; width: 420px; max-width: 95vw; max-height: 90vh; overflow-y: auto;
     }
+    #price-refresh-overlay {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,.72);
+      z-index: 180; align-items: center; justify-content: center; padding: 16px;
+    }
+    #price-refresh-overlay.open { display: flex; }
+    #price-refresh-modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; width: min(1040px, 96vw); max-height: 90vh; overflow: auto;
+    }
+    #price-refresh-modal h3 { margin: 0 0 8px; font-size: 1rem; }
+    #price-refresh-status { font-size: .8rem; color: var(--muted); margin: 0 0 12px; }
+    #price-refresh-table { width: 100%; min-width: 820px; }
+    #price-refresh-table input[type=text] {
+      width: 7.2rem; background: var(--surface2); border: 1px solid var(--border);
+      color: var(--text); border-radius: 6px; padding: 5px 8px; font-size: .8rem;
+    }
+    #price-refresh-table .price-refresh-warn { color: var(--yellow); font-size: .72rem; }
+    #price-refresh-table .price-refresh-error { color: var(--red); font-size: .72rem; }
     #modal h3 { margin-bottom: 16px; font-size: 1rem; }
     .form-row { margin-bottom: 12px; }
     .form-row label { font-size: .78rem; color: var(--muted); display: block; margin-bottom: 4px; }
@@ -734,7 +752,10 @@
     <div class="view" id="view-detalle">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
         <p style="font-size:.8rem;color:var(--muted);margin:0">Selecciona una posición para ver su historial y detalle.</p>
-        <button class="add-btn" style="margin:0" onclick="openModal()">+ Añadir posición</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="add-btn" style="margin:0;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="openFundPriceRefresh()">↻ Actualizar valores</button>
+          <button class="add-btn" style="margin:0" onclick="openModal()">+ Añadir posición</button>
+        </div>
       </div>
       <div id="detalle-board" class="detalle-board"></div>
       <div id="detalle-history-panel" class="detalle-history-panel" hidden>
@@ -1245,9 +1266,14 @@
       <label>Broker / Plataforma</label>
       <input type="text" id="f-broker" placeholder="MyInvestor, Indexa..." />
     </div>
+    <div class="form-row" id="f-unit-price-row" style="display:none">
+      <label>Valor actual de cada participación (€)</label>
+      <input type="text" id="f-unit-price" inputmode="decimal" placeholder="0,00" autocomplete="off" oninput="syncPositionValueFromUnitPrice()" />
+      <div id="f-unit-price-hint" style="font-size:.72rem;color:var(--muted);margin-top:4px"></div>
+    </div>
     <div class="form-row">
       <label>Valor actual (€)</label>
-      <input type="number" id="f-value" placeholder="0" />
+      <input type="number" id="f-value" placeholder="0" oninput="syncPositionUnitPriceFromValue()" />
     </div>
     <div class="form-row">
       <label>Coste de adquisición (€)</label>
@@ -1261,6 +1287,21 @@
       <button class="btn btn-danger" id="btn-delete" style="display:none;margin-right:auto" onclick="deletePosition()">Eliminar</button>
       <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
       <button class="btn btn-primary" onclick="savePosition()">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL ACTUALIZAR VALORES DE FONDOS -->
+<div id="price-refresh-overlay" onclick="if(event.target===this)closeFundPriceRefresh()">
+  <div id="price-refresh-modal" role="dialog" aria-modal="true" aria-labelledby="price-refresh-title">
+    <h3 id="price-refresh-title">Actualizar valores de mercado</h3>
+    <p id="price-refresh-status">Buscando cotizaciones en internet…</p>
+    <div style="overflow-x:auto">
+      <table id="price-refresh-table"></table>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeFundPriceRefresh()">Cancelar</button>
+      <button class="btn btn-primary" id="price-refresh-confirm" onclick="confirmFundPriceRefresh()" disabled>Confirmar actualización</button>
     </div>
   </div>
 </div>
@@ -2768,23 +2809,28 @@ const SECURITY_YAHOO_BY_ISIN = {
   'SPCX.US': 'SPCX',             // SpaceX (ticker XTB → Yahoo NASDAQ)
 };
 
-async function fetchYahooMarketPrice(symbol) {
-  // Proxy local (evita CORS de Yahoo en el navegador)
-  const localUrl = `/api/quote?symbol=${encodeURIComponent(symbol)}`;
-  let data;
-  try {
-    const res = await fetch(localUrl, { signal: AbortSignal.timeout(10000) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    data = await res.json();
-  } catch {
-    // Fallback directo (puede fallar por CORS fuera de localhost con proxy)
-    const res = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`,
-      { signal: AbortSignal.timeout(8000) }
-    );
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    data = await res.json();
+async function fetchJsonWithFallback(urls, timeoutMs = 12000) {
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } catch (e) {
+      lastErr = e;
+    }
   }
+  throw lastErr || new Error('Sin respuesta');
+}
+
+async function fetchYahooMarketPrice(symbol) {
+  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
+  // Proxy local, Yahoo directo y un espejo CORS para GitHub Pages.
+  const data = await fetchJsonWithFallback([
+    `/api/quote?symbol=${encodeURIComponent(symbol)}`,
+    yahooUrl,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`,
+  ]);
   if (data?.error) throw new Error(data.error);
   const meta = data?.chart?.result?.[0]?.meta;
   const price = Number(meta?.regularMarketPrice ?? meta?.fulldayPrice);
@@ -2831,12 +2877,11 @@ async function resolveYahooSymbolForIsin(isin) {
   if (!clean || clean === '–' || clean === '-') return null;
   if (SECURITY_YAHOO_BY_ISIN[clean]) return SECURITY_YAHOO_BY_ISIN[clean];
   try {
-    const res = await fetch(
-      `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(clean)}&quotesCount=5&newsCount=0`,
-      { signal: AbortSignal.timeout(8000) }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
+    const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(clean)}&quotesCount=5&newsCount=0`;
+    const data = await fetchJsonWithFallback([
+      searchUrl,
+      `https://api.allorigins.win/raw?url=${encodeURIComponent(searchUrl)}`,
+    ], 8000);
     const quotes = Array.isArray(data?.quotes) ? data.quotes : [];
     const preferred = quotes.find(q => /MUTUALFUND|ETF|EQUITY/i.test(q.quoteType || '')) || quotes[0];
     return preferred?.symbol || null;
@@ -2905,6 +2950,192 @@ async function updateListedSecurityPrices() {
   }
   if (updated > 0) savePositions(positions);
   return { ok: updated > 0, updated, details };
+}
+
+let priceRefreshRows = [];
+let priceRefreshBusy = false;
+
+function isFundPriceRefreshCandidate(pos) {
+  if (!pos) return false;
+  if (CRYPTO_POSITION_IDS.has(pos.id)) return false;
+  if (pos.tipo === 'CASH') return false;
+  if ((Number(pos.value) || 0) < 0.01 && (Number(pos.cost) || 0) < 0.01) return false;
+  return true;
+}
+
+function currentUnitPriceFromPos(pos, qty) {
+  if (qty > 1e-8 && Number(pos?.value) > 0) return Number(pos.value) / qty;
+  if (Number(pos?.lastPrice) > 0) return Number(pos.lastPrice);
+  return NaN;
+}
+
+function priceRefreshRowValue(row) {
+  const price = parseDecimalInput(row.editPrice);
+  if (row.qty > 1e-8 && Number.isFinite(price) && price >= 0) {
+    return parseFloat((row.qty * price).toFixed(2));
+  }
+  return Number.isFinite(price) ? price : NaN;
+}
+
+function renderFundPriceRefreshTable() {
+  const tbl = document.getElementById('price-refresh-table');
+  if (!tbl) return;
+  if (!priceRefreshRows.length) {
+    tbl.innerHTML = '<tbody><tr><td style="color:var(--muted);padding:16px 0">No hay fondos activos para actualizar.</td></tr></tbody>';
+    return;
+  }
+  tbl.innerHTML = `<thead><tr>
+      <th></th><th>Fondo</th><th style="text-align:right">Particip.</th>
+      <th style="text-align:right">Valor actual</th><th>Precio encontrado (€)</th>
+      <th style="text-align:right">Nuevo valor</th><th>Estado</th>
+    </tr></thead><tbody>${priceRefreshRows.map((row, idx) => {
+      const newVal = priceRefreshRowValue(row);
+      const status = row.error
+        ? `<span class="price-refresh-error">${row.error}</span>`
+        : (row.warn ? `<span class="price-refresh-warn">${row.warn}</span>` : 'Encontrado');
+      return `<tr>
+        <td><input type="checkbox" ${row.include ? 'checked' : ''} onchange="toggleFundPriceRefreshRow(${idx}, this.checked)" /></td>
+        <td>${row.name}<div style="font-size:.7rem;color:var(--muted)">${row.isin || '–'}${row.symbol ? ' · ' + row.symbol : ''}</div></td>
+        <td style="text-align:right">${row.qty > 1e-8 ? formatDecimalTrim(row.qty, DEC_SHARE_QTY) : '–'}</td>
+        <td style="text-align:right">${fmt(row.currentValue)}</td>
+        <td><input type="text" inputmode="decimal" value="${row.editPrice || ''}" oninput="editFundPriceRefreshRow(${idx}, this.value)" /></td>
+        <td style="text-align:right" id="price-refresh-new-${idx}">${Number.isFinite(newVal) ? fmt(newVal) : '–'}</td>
+        <td>${status}</td>
+      </tr>`;
+    }).join('')}</tbody>`;
+}
+
+function toggleFundPriceRefreshRow(idx, checked) {
+  if (!priceRefreshRows[idx]) return;
+  priceRefreshRows[idx].include = !!checked;
+}
+
+function editFundPriceRefreshRow(idx, raw) {
+  const row = priceRefreshRows[idx];
+  if (!row) return;
+  row.editPrice = raw;
+  const price = parseDecimalInput(raw);
+  if (Number.isFinite(price) && price >= 0) row.include = true;
+  const cell = document.getElementById('price-refresh-new-' + idx);
+  const newVal = priceRefreshRowValue(row);
+  if (cell) cell.textContent = Number.isFinite(newVal) ? fmt(newVal) : '–';
+  const box = document.querySelector(`#price-refresh-table tbody tr:nth-child(${idx + 1}) input[type=checkbox]`);
+  if (box) box.checked = row.include;
+}
+
+function closeFundPriceRefresh() {
+  document.getElementById('price-refresh-overlay')?.classList.remove('open');
+  priceRefreshBusy = false;
+}
+
+async function lookupFundMarketQuote(pos) {
+  const isin = String(pos.isin || '').replace(/\s+/g, '').toUpperCase();
+  let symbol = pos.yahooSymbol || (isin && isin !== '–' && isin !== '-' ? SECURITY_YAHOO_BY_ISIN[isin] : '');
+  if (!symbol && isin && isin !== '–' && isin !== '-') {
+    symbol = await resolveYahooSymbolForIsin(isin);
+    if (symbol) SECURITY_YAHOO_BY_ISIN[isin] = symbol;
+  }
+  if (!symbol && pos.isin && String(pos.isin).includes('.')) symbol = String(pos.isin).trim();
+  if (!symbol) throw new Error('Sin cotización');
+  const quote = await fetchYahooMarketPrice(symbol);
+  const price = await toEurPrice(quote.price, quote.currency);
+  return { symbol, price, quoteName: quote.name };
+}
+
+async function openFundPriceRefresh() {
+  const overlay = document.getElementById('price-refresh-overlay');
+  const status = document.getElementById('price-refresh-status');
+  const confirmBtn = document.getElementById('price-refresh-confirm');
+  if (!overlay) return;
+  overlay.classList.add('open');
+  priceRefreshBusy = true;
+  priceRefreshRows = [];
+  if (confirmBtn) confirmBtn.disabled = true;
+  if (status) status.textContent = 'Buscando cotizaciones en internet…';
+  renderFundPriceRefreshTable();
+
+  const candidates = positions.filter(isFundPriceRefreshCandidate);
+  for (let i = 0; i < candidates.length; i++) {
+    const pos = candidates[i];
+    if (status) status.textContent = `Buscando ${i + 1}/${candidates.length}: ${pos.name}`;
+    const qty = getPositionOpenQty(pos.id) || Number(pos.units) || 0;
+    const currentPrice = currentUnitPriceFromPos(pos, qty);
+    const row = {
+      id: pos.id,
+      name: pos.name,
+      isin: pos.isin || '',
+      qty,
+      currentValue: Number(pos.value) || 0,
+      currentPrice,
+      foundPrice: NaN,
+      editPrice: '',
+      include: false,
+      symbol: '',
+      error: '',
+      warn: '',
+    };
+    try {
+      const quote = await lookupFundMarketQuote(pos);
+      row.symbol = quote.symbol;
+      row.foundPrice = quote.price;
+      row.editPrice = formatUnitPriceInput(quote.price);
+      row.include = qty > 1e-8;
+      if (Number.isFinite(currentPrice) && currentPrice > 0) {
+        const drift = Math.abs(quote.price - currentPrice) / currentPrice;
+        if (drift >= 0.25) {
+          row.warn = 'Diferencia grande respecto al valor actual: revísalo';
+          row.include = false;
+        }
+      }
+      if (!(qty > 1e-8)) {
+        row.editPrice = formatUnitPriceInput(row.currentValue);
+        row.warn = 'Sin participaciones: el campo es el valor total; no se aplica el precio unitario';
+        row.include = false;
+      }
+    } catch (e) {
+      row.error = String(e.message || e);
+      if (qty > 1e-8 && Number.isFinite(currentPrice)) row.editPrice = formatUnitPriceInput(currentPrice);
+      else row.editPrice = formatUnitPriceInput(row.currentValue);
+      if (!(qty > 1e-8)) row.warn = 'Sin participaciones: el campo es el valor total';
+    }
+    priceRefreshRows.push(row);
+    renderFundPriceRefreshTable();
+    await new Promise(r => setTimeout(r, 180));
+  }
+
+  const found = priceRefreshRows.filter(r => Number.isFinite(r.foundPrice)).length;
+  if (status) status.textContent = `Encontrados ${found} de ${priceRefreshRows.length}. Corrige cualquier precio si hace falta y confirma.`;
+  if (confirmBtn) confirmBtn.disabled = priceRefreshRows.length === 0;
+  priceRefreshBusy = false;
+}
+
+function confirmFundPriceRefresh() {
+  if (priceRefreshBusy) return;
+  let updated = 0;
+  priceRefreshRows.forEach(row => {
+    if (!row.include) return;
+    const pos = positions.find(p => p.id === row.id);
+    if (!pos) return;
+    const price = parseDecimalInput(row.editPrice);
+    if (!Number.isFinite(price) || price < 0) return;
+    pos.lastPrice = price;
+    if (row.symbol) pos.yahooSymbol = row.symbol;
+    if (row.qty > 1e-8) {
+      pos.units = row.qty;
+      pos.value = parseFloat((row.qty * price).toFixed(2));
+    } else {
+      pos.value = parseFloat(price.toFixed(2));
+    }
+    updated++;
+  });
+  if (!updated) {
+    alert('No hay fondos marcados con un precio válido.');
+    return;
+  }
+  savePositions(positions);
+  closeFundPriceRefresh();
+  const activeView = document.querySelector('.nav-item.active')?.dataset?.view || 'detalle';
+  renderView(activeView);
 }
 
 async function updateCryptoPrices() {
@@ -7150,6 +7381,75 @@ function renderNotas() {
 // ─────────────────────────────────────────────
 //  MODAL
 // ─────────────────────────────────────────────
+let _posEditSyncing = false;
+
+function positionOpenQtyForEdit(pos) {
+  if (!pos) return 0;
+  const qty = getPositionOpenQty(pos.id);
+  if (qty > 1e-8) return qty;
+  if (Number(pos.units) > 1e-8) return Number(pos.units);
+  return 0;
+}
+
+function currentUnitPriceForPosition(pos) {
+  if (!pos) return NaN;
+  const qty = positionOpenQtyForEdit(pos);
+  if (qty > 1e-8 && Number(pos.value) > 0) return Number(pos.value) / qty;
+  if (Number(pos.lastPrice) > 0) return Number(pos.lastPrice);
+  return NaN;
+}
+
+function formatUnitPriceInput(n) {
+  if (!Number.isFinite(n)) return '';
+  return String(Number(n.toFixed(6)));
+}
+
+function fillPositionUnitPriceFields(pos) {
+  const row = document.getElementById('f-unit-price-row');
+  const input = document.getElementById('f-unit-price');
+  const hint = document.getElementById('f-unit-price-hint');
+  if (!row || !input) return;
+  const qty = positionOpenQtyForEdit(pos);
+  input.dataset.qty = qty > 1e-8 ? String(qty) : '';
+  if (!(qty > 1e-8)) {
+    row.style.display = 'none';
+    input.value = '';
+    if (hint) hint.textContent = '';
+    return;
+  }
+  row.style.display = '';
+  const unit = currentUnitPriceForPosition(pos);
+  input.value = Number.isFinite(unit) ? formatUnitPriceInput(unit) : '';
+  if (hint) {
+    hint.textContent = `${formatDecimalTrim(qty, qtyDecimalsForPosition(pos))} participaciones · el valor total se calcula como participaciones × valor unitario.`;
+  }
+}
+
+function syncPositionValueFromUnitPrice() {
+  if (_posEditSyncing) return;
+  const input = document.getElementById('f-unit-price');
+  const qty = Number(input?.dataset.qty) || 0;
+  const price = parseDecimalInput(input?.value);
+  if (!(qty > 1e-8) || !Number.isFinite(price) || price < 0) return;
+  _posEditSyncing = true;
+  document.getElementById('f-value').value = (qty * price).toFixed(2);
+  _posEditSyncing = false;
+}
+
+function syncPositionUnitPriceFromValue() {
+  if (_posEditSyncing) return;
+  const input = document.getElementById('f-unit-price');
+  const row = document.getElementById('f-unit-price-row');
+  if (!input || row?.style.display === 'none') return;
+  const qty = Number(input.dataset.qty) || 0;
+  const raw = document.getElementById('f-value').value;
+  const value = raw === '' ? NaN : Number(raw);
+  if (!(qty > 1e-8) || !Number.isFinite(value) || value < 0) return;
+  _posEditSyncing = true;
+  input.value = formatUnitPriceInput(value / qty);
+  _posEditSyncing = false;
+}
+
 function openModal(id) {
   editId = id || null;
   const overlay = document.getElementById('modal-overlay');
@@ -7168,11 +7468,13 @@ function openModal(id) {
     document.getElementById('f-value').value = p.value;
     document.getElementById('f-cost').value = p.cost;
     document.getElementById('f-comment').value = p.comment;
+    fillPositionUnitPriceFields(p);
   } else {
     ['f-name','f-isin','f-region','f-broker','f-comment'].forEach(id=>document.getElementById(id).value='');
     document.getElementById('f-value').value = '';
     document.getElementById('f-cost').value = '';
     document.getElementById('f-tipo').value = 'RV';
+    fillPositionUnitPriceFields(null);
   }
 }
 
@@ -7193,6 +7495,18 @@ function savePosition() {
     comment: document.getElementById('f-comment').value.trim(),
   };
   if (!data.name) return;
+
+  const editing = editId ? positions.find(p => p.id === editId) : null;
+  const qty = positionOpenQtyForEdit(editing);
+  const unitPrice = parseDecimalInput(document.getElementById('f-unit-price')?.value);
+  if (qty > 1e-8 && Number.isFinite(unitPrice) && unitPrice >= 0) {
+    data.lastPrice = unitPrice;
+    data.value = parseFloat((qty * unitPrice).toFixed(2));
+    data.units = qty;
+  } else if (qty > 1e-8 && data.value >= 0) {
+    data.lastPrice = data.value / qty;
+    data.units = qty;
+  }
 
   if (editId) {
     const idx = positions.findIndex(p => p.id === editId);
@@ -7240,6 +7554,11 @@ document.addEventListener('keydown', e => {
     closeCriptoModal();
     return;
   }
+  const priceOverlay = document.getElementById('price-refresh-overlay');
+  if (priceOverlay?.classList.contains('open')) {
+    closeFundPriceRefresh();
+    return;
+  }
   const posOverlay = document.getElementById('modal-overlay');
   if (posOverlay?.classList.contains('open')) closeModal();
 });
@@ -7269,12 +7588,8 @@ if (window.fbReady && typeof window.fbReady.then === 'function') {
   _initDashboard();
 }
 window.addEventListener('resize', () => requestAnimationFrame(resizeAllCharts));
-Promise.all([
-  updateCryptoPrices(),
-  updateListedSecurityPrices()
-]).then(([crypto, listed]) => {
-  const any = (crypto?.ok && crypto.updated > 0) || (listed?.ok && listed.updated > 0);
-  if (any) {
+updateCryptoPrices().then(crypto => {
+  if (crypto?.ok && crypto.updated > 0) {
     const activeView = document.querySelector('.nav-item.active')?.dataset?.view || 'resumen';
     renderView(activeView);
     requestAnimationFrame(resizeAllCharts);
