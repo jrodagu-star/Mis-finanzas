@@ -1466,15 +1466,15 @@ const INVESTMENT_HISTORY = {
   },
   2: { // Amundi S.F. Diversified Short-Term Bond
     entries: [
-      { date:'2023-08-21', label:'ago 2023', amount:3105.44, shares:57.890,  price:53.64, marketValue:3386.57, fiscalResult:281.13 },
-      { date:'2023-10-04', label:'oct 2023', amount:3999.99, shares:74.139,  price:53.95, marketValue:4337.13, fiscalResult:337.14 },
-      { date:'2024-01-26', label:'ene 2024', amount:3975.47, shares:72.540,  price:54.80, marketValue:4243.59, fiscalResult:268.12 },
+      { date:'2023-08-21', label:'ago 2023', amount:3105.44, shares:57.890,  price:53.64, marketValue:3415.51, fiscalResult:310.07 },
+      { date:'2023-10-04', label:'oct 2023', amount:3999.99, shares:74.139,  price:53.95, marketValue:4374.20, fiscalResult:374.21 },
+      { date:'2024-01-26', label:'ene 2024', amount:3975.47, shares:72.540,  price:54.80, marketValue:4279.86, fiscalResult:304.39 },
     ],
     yearEndPrices: [
       { year: 2023, label: '2023 (ago–dic)', startNav: 50.11, endNav: 51.89 },
       { year: 2024, label: '2024',           startNav: 51.88, endNav: 55.81 },
       { year: 2025, label: '2025',           startNav: 55.86, endNav: 58.40 },
-      { year: 2026, label: '2026 (YTD)',     startNav: 58.42, endNav: 58.50, ytd: true },
+      { year: 2026, label: '2026 (YTD)',     startNav: 58.42, endNav: 59.00, ytd: true },
     ]
   },
   1: { // Carmignac Credit 2027 A
@@ -1600,7 +1600,7 @@ const INVESTMENT_HISTORY = {
 
 const DEFAULT_POSITIONS = [
   { id:1, name:'Carmignac Credit 2027 A', isin:'FR00140081Y1', tipo:'RF', region:'Europa / Global', broker:'MyInvestor', value:13221.90, cost:11894.32, comment:'Bono a vencimiento 2027, algo más de riesgo de crédito.' },
-  { id:2, name:'Amundi S.F. Diversified Short-Term Bond', isin:'LU1706854152', tipo:'RF', region:'Global', broker:'MyInvestor', value:11967.29, cost:11080.90, comment:'Décima de la cartera, parte defensiva.' },
+  { id:2, name:'Amundi S.F. Diversified Short-Term Bond', isin:'LU1706854152', tipo:'RF', region:'Global', broker:'MyInvestor', value:12069.57, cost:11080.90, comment:'Décima de la cartera, parte defensiva. Valoración: 204,569 part. a 59,00 € = 12.069,57 €.' },
   { id:3, name:'DWS Floating Rate Notes', isin:'LU0034353002', tipo:'RF', region:'Global', broker:'MyInvestor', value:5365.23, cost:5024.51, comment:'Protege frente a subidas de tipos.' },
   { id:4, name:'Amundi Core MSCI Emerging Markets', isin:'LU0996175948', tipo:'RV', region:'Emergentes Global', broker:'MyInvestor', value:17077.05, cost:12763.77, comment:'Motor EM de la cartera. Incluye traspaso desde Vanguard ESG Dev. World All Cap. VL: 69,80195 participaciones.' },
   { id:5, name:'Magna MENA Fund G Acc (EUR)', isin:'IE00BFTW8Y10', tipo:'RV', region:'MENA (Oriente Medio y Norte de África)', broker:'Renta 4', value:0, cost:0, comment:'Vendido por completo el 17-jun-2026 (159,062 part. a 38,877 €). Coste 5.500 € · Neto cobrado ~6.054 € tras retención.' },
@@ -3936,7 +3936,17 @@ function getHistoryEntriesForPosition(posId) {
 
   const txs = getUnitTradesForPosition(posId);
 
-  if (!txs.length) return hist.entries.slice();
+  if (!txs.length) {
+    const entries = hist.entries.slice();
+    const shares = entries.reduce((s, e) => s + (Number(e.shares) || 0), 0);
+    const nav = shares > 1e-8 && Number(pos?.value) > 0 ? Number(pos.value) / shares : null;
+    if (!nav) return entries;
+    return entries.map(e => {
+      const lotShares = Number(e.shares) || 0;
+      const marketValue = lotShares * nav;
+      return { ...e, marketValue, fiscalResult: marketValue - (Number(e.amount) || 0) };
+    });
+  }
 
 
 
