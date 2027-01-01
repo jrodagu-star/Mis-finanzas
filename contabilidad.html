@@ -61,8 +61,9 @@
       #content { padding: 14px; }
     }
 
-    .annual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .annual-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .annual-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    .annual-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+    .annual-panel canvas { max-width: 100%; }
     .annual-panel h3 { font-size: .78rem; color: var(--muted); margin-bottom: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
     .annual-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
     .annual-split-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
@@ -84,7 +85,7 @@
     .annual-row .ar-meta { color: var(--muted); font-size: .72rem; }
     .annual-empty { color: var(--muted); font-size: .82rem; padding: 8px 0; }
     @media (max-width: 900px) {
-      .annual-grid, .annual-split { grid-template-columns: 1fr; }
+      .annual-grid, .annual-split { grid-template-columns: minmax(0, 1fr); }
     }
 
     #main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
@@ -315,7 +316,7 @@
           </div>
           <div class="annual-cat-filters" id="annual-cat-filters"></div>
           <div id="annual-expenses"></div>
-          <div class="chart-box" style="margin:14px 0 0;padding:12px">
+          <div class="chart-box" id="annual-chart-wrap" style="margin:14px 0 0;padding:12px">
             <h3>Categorías seleccionadas</h3>
             <canvas id="chart-annual-gastos" height="180"></canvas>
           </div>
@@ -2696,6 +2697,7 @@ function renderResumen() {
 // ─────────────────────────────────────────────
 const ANNUAL_HIDDEN_CATS_KEY = 'conta_annual_hidden_cats';
 let annualSummaryYear = new Date().getFullYear();
+let annualYearTouched = false;
 let annualExpenseHiddenCats = loadAnnualHiddenCats();
 
 function escapeHtml(s) {
@@ -2728,9 +2730,30 @@ function txsInYear(year) {
   });
 }
 
+function yearsWithTxData() {
+  return [...new Set(txs.map(t => txYearMonth(t)?.y).filter(Boolean))].sort((a, b) => b - a);
+}
+
+function defaultAnnualYear() {
+  const current = new Date().getFullYear();
+  const years = yearsWithTxData();
+  if (years.includes(current)) return current;
+  return years[0] || current;
+}
+
+function fmtPct(v) {
+  return Number(v).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+}
+
+function setAnnualChartVisible(visible) {
+  const wrap = document.getElementById('annual-chart-wrap');
+  if (wrap) wrap.style.display = visible ? '' : 'none';
+}
+
 function populateAnnualYearSelect() {
   const sel = document.getElementById('annual-year');
   if (!sel) return;
+  if (!annualYearTouched) annualSummaryYear = defaultAnnualYear();
   const years = getAvailableYears();
   if (!years.includes(annualSummaryYear)) years.unshift(annualSummaryYear);
   sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
@@ -2740,6 +2763,7 @@ function populateAnnualYearSelect() {
 }
 
 function onAnnualYearChange() {
+  annualYearTouched = true;
   annualSummaryYear = +document.getElementById('annual-year').value;
   renderResumenAnual();
 }
@@ -2790,7 +2814,7 @@ function renderResumenAnual() {
     { label: 'Ingresos del año', value: fmt(ingresos), color: 'green' },
     { label: 'Gastos del año', value: fmt(gastos), color: 'red' },
     { label: 'Balance del año', value: fmt(balance), color: balance >= 0 ? 'green' : 'red' },
-    { label: 'Tasa de ahorro', value: ahorro.toFixed(1) + '%', color: ahorro >= 20 ? 'green' : ahorro >= 0 ? 'yellow' : 'red' },
+    { label: 'Tasa de ahorro', value: fmtPct(ahorro), color: ahorro >= 20 ? 'green' : ahorro >= 0 ? 'yellow' : 'red' },
   ].map(k => `<div class="kpi-card ${k.color}">
     <div class="kpi-label">${k.label}</div>
     <div class="kpi-value" style="font-size:1.2rem;color:${k.color==='green'?'var(--green)':k.color==='red'?'var(--red)':'var(--text)'}">${k.value}</div>
@@ -2809,12 +2833,12 @@ function renderResumenAnual() {
         <div class="annual-split-card">
           <div class="asc-label">Nómina</div>
           <div class="asc-value" style="color:var(--green)">${fmt(nomina)}</div>
-          <div class="asc-meta">${nominaTxs.length} op. · ${pctNomina.toFixed(1)}% de los ingresos</div>
+          <div class="asc-meta">${nominaTxs.length} op. · ${fmtPct(pctNomina)} de los ingresos</div>
         </div>
         <div class="annual-split-card">
           <div class="asc-label">Otros conceptos</div>
           <div class="asc-value" style="color:var(--green)">${fmt(otrosIng)}</div>
-          <div class="asc-meta">${otrosIngTxs.length} op. · ${pctOtros.toFixed(1)}% de los ingresos</div>
+          <div class="asc-meta">${otrosIngTxs.length} op. · ${fmtPct(pctOtros)} de los ingresos</div>
         </div>
       </div>
       <div class="annual-row">
@@ -2823,7 +2847,7 @@ function renderResumenAnual() {
       </div>
       ${otrosKeys.length ? `<div style="margin-top:12px;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Detalle de otros conceptos</div>` : ''}
       ${otrosKeys.map(k => `<div class="annual-row">
-        <div><div class="ar-name">${catPill(k, 'INGRESO')}</div><div class="ar-meta">${otrosMap[k].count} op. · ${otrosIng ? (otrosMap[k].amount / otrosIng * 100).toFixed(1) : 0}% de otros conceptos</div></div>
+        <div><div class="ar-name">${catPill(k, 'INGRESO')}</div><div class="ar-meta">${otrosMap[k].count} op. · ${fmtPct(otrosIng ? (otrosMap[k].amount / otrosIng * 100) : 0)} de otros conceptos</div></div>
         <div class="amount-ing">${fmt(otrosMap[k].amount)}</div>
       </div>`).join('')}`;
   }
@@ -2852,21 +2876,27 @@ function renderResumenAnual() {
   if (!gastoCats.length) {
     expensesEl.innerHTML = `<div class="annual-empty">Sin gastos en ${annualSummaryYear}.</div>`;
     destroyChart('chart-annual-gastos');
+    setAnnualChartVisible(false);
     return;
   }
   if (!selectedCats.length) {
     expensesEl.innerHTML = `<div class="annual-empty">Selecciona al menos una categoría para ver los gastos.</div>`;
     destroyChart('chart-annual-gastos');
+    setAnnualChartVisible(false);
     return;
   }
 
+  setAnnualChartVisible(true);
+  const chartCanvas = document.getElementById('chart-annual-gastos');
+  if (chartCanvas) chartCanvas.height = Math.max(180, selectedCats.length * 28);
+
   expensesEl.innerHTML = `
     <div class="annual-row">
-      <div><div class="ar-name">Total seleccionado</div><div class="ar-meta">${selectedCount} movimientos · ${gastos ? (selectedGastos / gastos * 100).toFixed(1) : 0}% de los gastos del año</div></div>
+      <div><div class="ar-name">Total seleccionado</div><div class="ar-meta">${selectedCount} movimientos · ${fmtPct(gastos ? (selectedGastos / gastos * 100) : 0)} de los gastos del año</div></div>
       <div class="amount-gas">${fmt(selectedGastos)}</div>
     </div>
     ${selectedCats.map(k => `<div class="annual-row">
-      <div><div class="ar-name">${catPill(k, 'GASTO')}</div><div class="ar-meta">${gastoMap[k].count} op. · ${selectedGastos ? (gastoMap[k].amount / selectedGastos * 100).toFixed(1) : 0}% de lo seleccionado</div></div>
+      <div><div class="ar-name">${catPill(k, 'GASTO')}</div><div class="ar-meta">${gastoMap[k].count} op. · ${fmtPct(selectedGastos ? (gastoMap[k].amount / selectedGastos * 100) : 0)} de lo seleccionado</div></div>
       <div class="amount-gas">${fmt(gastoMap[k].amount)}</div>
     </div>`).join('')}`;
 
@@ -2889,7 +2919,7 @@ function renderResumenAnual() {
       },
       scales: {
         x: { ticks: { color: '#94a3b8', font: { size: 9 }, callback: v => fmt(v) }, grid: { color: '#2e3248' } },
-        y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#2e3248' } },
+        y: { ticks: { color: '#94a3b8', font: { size: 10 }, autoSkip: false }, grid: { color: '#2e3248' } },
       },
     }),
   });
