@@ -134,7 +134,16 @@
       align-items: start;
     }
     .detalle-values-box { margin-bottom: 16px; }
-    .detalle-values-box h3 { margin-bottom: 6px; }
+    .detalle-values-box > summary {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      cursor: pointer; list-style: none;
+    }
+    .detalle-values-box > summary::-webkit-details-marker { display: none; }
+    .detalle-values-box h3 { margin-bottom: 0; }
+    .detalle-values-box[open] > summary { margin-bottom: 8px; }
+    .detalle-values-box[open] h3 { margin-bottom: 0; }
+    .detalle-values-chevron { color: var(--muted); font-size: .85rem; transition: transform .15s; }
+    .detalle-values-box[open] .detalle-values-chevron { transform: rotate(90deg); }
     .detalle-values-box p { font-size: .75rem; color: var(--muted); margin: 0 0 10px; }
     #table-detalle-valores { min-width: 760px; }
     #table-detalle-valores .sin-fecha { color: var(--yellow); }
@@ -762,13 +771,16 @@
           <button class="add-btn" style="margin:0" onclick="openModal()">+ Añadir posición</button>
         </div>
       </div>
-      <div class="table-box detalle-values-box">
-        <h3>Valor actual de los fondos</h3>
+      <details class="table-box detalle-values-box">
+        <summary>
+          <h3>Valor actual de los fondos</h3>
+          <span class="detalle-values-chevron" aria-hidden="true">▸</span>
+        </summary>
         <p>Precio de cada participación y fecha de la última actualización. Si no hay fecha, o es antigua, conviene actualizar.</p>
         <div style="overflow-x:auto">
           <table id="table-detalle-valores"></table>
         </div>
-      </div>
+      </details>
       <div id="detalle-board" class="detalle-board"></div>
       <div id="detalle-history-panel" class="detalle-history-panel" hidden>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;gap:12px;flex-wrap:wrap">
