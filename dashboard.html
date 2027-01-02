@@ -133,6 +133,13 @@
       margin-bottom: 20px;
       align-items: start;
     }
+    .detalle-section { margin-bottom: 22px; }
+    .detalle-section-title {
+      font-size: .95rem; font-weight: 700; margin: 0 0 10px;
+    }
+    .detalle-section-note {
+      font-size: .75rem; color: var(--muted); margin: -4px 0 12px;
+    }
     .detalle-values-box { margin-bottom: 16px; }
     .detalle-values-box > summary {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -778,17 +785,25 @@
           <button class="add-btn" style="margin:0" onclick="openModal()">+ Añadir posición</button>
         </div>
       </div>
-      <details class="table-box detalle-values-box">
-        <summary>
-          <h3>Valor actual de los fondos</h3>
-          <span class="detalle-values-chevron" aria-hidden="true">▸</span>
-        </summary>
-        <p>Precio de cada participación y fecha de la última actualización. Si no hay fecha, o es antigua, conviene actualizar.</p>
-        <div style="overflow-x:auto">
-          <table id="table-detalle-valores"></table>
-        </div>
-      </details>
-      <div id="detalle-board" class="detalle-board"></div>
+      <section class="detalle-section" id="detalle-actuales">
+        <h2 class="detalle-section-title">Valores actuales</h2>
+        <details class="table-box detalle-values-box">
+          <summary>
+            <h3>Valor actual de los fondos</h3>
+            <span class="detalle-values-chevron" aria-hidden="true">▸</span>
+          </summary>
+          <p>Precio de cada participación y fecha de la última actualización. Si no hay fecha, o es antigua, conviene actualizar.</p>
+          <div style="overflow-x:auto">
+            <table id="table-detalle-valores"></table>
+          </div>
+        </details>
+        <div id="detalle-board" class="detalle-board"></div>
+      </section>
+      <section class="detalle-section" id="detalle-antiguas-section">
+        <h2 class="detalle-section-title">Inversiones antiguas</h2>
+        <p class="detalle-section-note">Ordenadas por tipo de activo, con la fecha de apertura y de cierre.</p>
+        <div id="detalle-antiguas-board" class="detalle-board"></div>
+      </section>
       <div id="detalle-history-panel" class="detalle-history-panel" hidden>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;gap:12px;flex-wrap:wrap">
           <div>
@@ -4641,15 +4656,41 @@ function syncLiquidityEditor(pos) {
   if (on) renderCashAccountFields(pos || { value: Number(document.getElementById('f-value')?.value) || 0 });
 }
 
+function formatDetalleLifeDate(iso) {
+  const day = String(iso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'Sin fecha';
+  const d = new Date(day + 'T12:00:00');
+  if (Number.isNaN(d.getTime())) return 'Sin fecha';
+  return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function positionLifeDates(pos) {
+  const dates = [];
+  const closes = [];
+  allInvestmentTransactionsRaw()
+    .filter(tx => Number(tx.positionId) === Number(pos.id))
+    .forEach(tx => {
+      const day = String(tx.datetime || tx.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+      dates.push(day);
+      if (isSellTx(tx)) closes.push(day);
+    });
+  dates.sort();
+  closes.sort();
+  return { opened: dates[0] || '', closed: closes[closes.length - 1] || '' };
+}
+
 function renderDetallePosCard(p, { antigua = false } = {}) {
   const g = pnl(p);
   const closed = antigua || ((Number(p.value) || 0) < 0.01 && (Number(p.cost) || 0) < 0.01);
   const active = isPositionActive(p) && !antigua;
   const statusClass = active ? 'pos-active' : 'pos-inactive';
   if (antigua) {
+    const life = positionLifeDates(p);
     return `<div class="detalle-pos-card antigua-compacta ${statusClass} closed" id="detalle-card-${p.id}" onclick="selectDetallePosition(${p.id})">
         <div class="detalle-pos-name">${p.name}</div>
         <div class="detalle-pos-sub">${p.broker || '–'}</div>
+        <div class="detalle-pos-sub">Apertura ${formatDetalleLifeDate(life.opened)} · Cierre ${formatDetalleLifeDate(life.closed)}</div>
       </div>`;
   }
   const cashBits = isAccountLiquidity(p) ? cashAccountSummary(p) : '';
@@ -4711,64 +4752,66 @@ function renderFundValuesList() {
     }).join('')}</tbody>`;
 }
 
-function renderDetalle() {
-  const keepId = activeHistoryId;
-  hideHistory();
-  const fp = filteredPositions();
-  const board = document.getElementById('detalle-board');
-  if (!board) return;
-  renderFundValuesList();
-
-  const activas = fp.filter(p => !isDetalleAntigua(p));
-  const antiguas = fp.filter(p => isDetalleAntigua(p))
-    .slice()
-    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
-
+function detalleTypeColumnsHtml(list, { antigua = false } = {}) {
   const byTipo = {};
-  activas.forEach(p => {
+  list.forEach(p => {
     const t = p.tipo || 'ALT';
     if (!byTipo[t]) byTipo[t] = [];
     byTipo[t].push(p);
   });
-
   const tipos = DETALLE_TYPE_ORDER.filter(t => byTipo[t]?.length);
   Object.keys(byTipo).forEach(t => { if (!tipos.includes(t)) tipos.push(t); });
-
-  let htmlBoard = tipos.map(tipo => {
-    const list = byTipo[tipo].slice().sort((a, b) => (b.value || 0) - (a.value || 0));
-    const totalVal = list.reduce((s, p) => s + (Number(p.value) || 0), 0);
-    const n = list.length;
+  return tipos.map(tipo => {
+    const items = byTipo[tipo].slice().sort((a, b) => {
+      if (!antigua) return (b.value || 0) - (a.value || 0);
+      const closeA = positionLifeDates(a).closed;
+      const closeB = positionLifeDates(b).closed;
+      if (closeA !== closeB) return String(closeB).localeCompare(String(closeA));
+      return String(a.name).localeCompare(String(b.name), 'es');
+    });
+    const n = items.length;
     const icon = DETALLE_TYPE_ICONS[tipo] || '📁';
-    const cards = list.map(p => renderDetallePosCard(p)).join('');
-    return `<section class="detalle-col" data-tipo="${tipo}">
+    const cards = items.map(p => renderDetallePosCard(p, { antigua })).join('');
+    const totalVal = items.reduce((s, p) => s + (Number(p.value) || 0), 0);
+    const meta = antigua
+      ? `<div class="detalle-col-count">${n} ${n === 1 ? 'posición cerrada' : 'posiciones cerradas'}</div>
+          <div class="detalle-col-value" style="color:var(--muted)">Sin saldo</div>`
+      : `<div class="detalle-col-count">${n} ${n === 1 ? 'posición' : 'posiciones'}</div>
+          <div class="detalle-col-value">${fmt(totalVal)}</div>`;
+    return `<section class="detalle-col${antigua ? ' detalle-col-antiguas' : ''}" data-tipo="${tipo}">
       <div class="detalle-col-head">
         <div class="detalle-col-icon ${String(tipo).toLowerCase()}">${icon}</div>
         <div class="detalle-col-meta">
           <div class="detalle-col-title">${TYPE_LABELS[tipo] || tipo}</div>
-          <div class="detalle-col-count">${n} ${n === 1 ? 'posición' : 'posiciones'}</div>
-          <div class="detalle-col-value">${fmt(totalVal)}</div>
+          ${meta}
         </div>
       </div>
       ${cards}
     </section>`;
   }).join('');
+}
 
-  if (antiguas.length) {
-    const cards = antiguas.map(p => renderDetallePosCard(p, { antigua: true })).join('');
-    htmlBoard += `<section class="detalle-col detalle-col-antiguas" data-tipo="ANTIGUAS">
-      <div class="detalle-col-head">
-        <div class="detalle-col-icon antiguas">📦</div>
-        <div class="detalle-col-meta">
-          <div class="detalle-col-title">Inversiones Antiguas</div>
-          <div class="detalle-col-count">${antiguas.length} ${antiguas.length === 1 ? 'posición cerrada' : 'posiciones cerradas'}</div>
-          <div class="detalle-col-value" style="color:var(--muted)">Sin saldo</div>
-        </div>
-      </div>
-      ${cards}
-    </section>`;
+function renderDetalle() {
+  const keepId = activeHistoryId;
+  hideHistory();
+  const fp = filteredPositions();
+  const board = document.getElementById('detalle-board');
+  const antiguasBoard = document.getElementById('detalle-antiguas-board');
+  const antiguasSection = document.getElementById('detalle-antiguas-section');
+  if (!board) return;
+  renderFundValuesList();
+
+  const activas = fp.filter(p => !isDetalleAntigua(p));
+  const antiguas = fp.filter(p => isDetalleAntigua(p));
+
+  board.innerHTML = detalleTypeColumnsHtml(activas) || '<p style="color:var(--muted);font-size:.85rem">No hay posiciones actuales para mostrar.</p>';
+
+  if (antiguasBoard) {
+    antiguasBoard.innerHTML = antiguas.length
+      ? detalleTypeColumnsHtml(antiguas, { antigua: true })
+      : '<p style="color:var(--muted);font-size:.85rem">No hay inversiones antiguas para mostrar.</p>';
   }
-
-  board.innerHTML = htmlBoard || '<p style="color:var(--muted);font-size:.85rem">No hay posiciones para mostrar.</p>';
+  if (antiguasSection) antiguasSection.hidden = false;
 
   if (keepId && positions.some(p => p.id === keepId)) {
     showHistory(keepId);

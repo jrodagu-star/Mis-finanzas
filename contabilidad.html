@@ -92,7 +92,8 @@
     .annual-nomina-pay > div { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .annual-nomina-pay .pay-label { font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
     .annual-nomina-pay .pay-value { font-size: .92rem; font-weight: 700; white-space: nowrap; }
-    .ahorro-actions { margin-bottom: 14px; }
+    .ahorro-actions { margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .ahorro-actions .cat-chart-toolbar { margin-bottom: 0; flex: 1; }
     .ahorro-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
     .ahorro-card h3 { font-size: .82rem; margin-bottom: 8px; }
     .ahorro-card p, .ahorro-card li { font-size: .82rem; color: var(--muted); line-height: 1.45; }
@@ -342,6 +343,12 @@
     <!-- AHORRO -->
     <div class="view" id="view-ahorro">
       <div class="ahorro-actions">
+        <div class="cat-chart-toolbar">
+          <label for="ahorro-year">Año</label>
+          <select id="ahorro-year" onchange="onAhorroPeriodChange()"></select>
+          <label for="ahorro-month">Mes</label>
+          <select id="ahorro-month" onchange="onAhorroPeriodChange()"></select>
+        </div>
         <button type="button" class="add-btn" onclick="runSavingsAnalysis()">Hacer análisis inteligente</button>
       </div>
       <div id="ahorro-result">
@@ -2846,10 +2853,54 @@ function payrollYearSummaryHtml(year) {
   <div class="asc-meta">${list.length} nómina${list.length === 1 ? '' : 's'} del año</div>`;
 }
 
+let ahorroYear = null;
+let ahorroMonth = 'all';
+let ahorroYearTouched = false;
+
+function populateAhorroPeriodSelects() {
+  const yearSel = document.getElementById('ahorro-year');
+  const monthSel = document.getElementById('ahorro-month');
+  if (!yearSel || !monthSel) return;
+  if (!ahorroYearTouched || ahorroYear == null) ahorroYear = defaultAnnualYear();
+  const years = getAvailableYears();
+  if (!years.includes(ahorroYear)) years.unshift(ahorroYear);
+  yearSel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+  yearSel.value = String(ahorroYear);
+  const monthOpts = ['<option value="all">Todo el año</option>']
+    .concat(MONTHS_ES.map((name, i) => `<option value="${i + 1}">${name}</option>`));
+  monthSel.innerHTML = monthOpts.join('');
+  monthSel.value = String(ahorroMonth);
+}
+
+function onAhorroPeriodChange() {
+  ahorroYearTouched = true;
+  ahorroYear = +document.getElementById('ahorro-year').value;
+  ahorroMonth = document.getElementById('ahorro-month').value;
+  const box = document.getElementById('ahorro-result');
+  if (box && box.dataset.ready === '1') runSavingsAnalysis();
+}
+
+function ahorroPeriodLabel() {
+  if (ahorroMonth === 'all' || ahorroMonth == null) return String(ahorroYear);
+  const idx = Number(ahorroMonth) - 1;
+  const name = String(MONTHS_ES[idx] || ahorroMonth).toLowerCase();
+  return `${name} de ${ahorroYear}`;
+}
+
+function txsInAhorroPeriod() {
+  return txs.filter(t => {
+    const ym = txYearMonth(t);
+    if (!ym || ym.y !== Number(ahorroYear)) return false;
+    if (ahorroMonth === 'all' || ahorroMonth == null) return true;
+    return ym.m === Number(ahorroMonth) - 1;
+  });
+}
+
 function renderAhorro() {
+  populateAhorroPeriodSelects();
   const box = document.getElementById('ahorro-result');
   if (box && !box.dataset.ready) {
-    box.innerHTML = `<div class="ahorro-card"><p>Pulsa <strong>Hacer análisis inteligente</strong> para revisar ingresos, gastos, suscripciones y cargos recurrentes.</p></div>`;
+    box.innerHTML = `<div class="ahorro-card"><p>Elige el año y el mes, y pulsa <strong>Hacer análisis inteligente</strong> para revisar ingresos, gastos, suscripciones y cargos recurrentes.</p></div>`;
   }
 }
 
@@ -2865,11 +2916,9 @@ function runSavingsAnalysis() {
   if (!box) return;
   box.dataset.ready = '1';
 
-  const years = [...new Set(txs.map(t => String(t.date || '').slice(0, 4)).filter(Boolean))].sort();
-  const year = years.includes(String(new Date().getFullYear()))
-    ? new Date().getFullYear()
-    : Number(years[years.length - 1] || new Date().getFullYear());
-  const yearTxs = txs.filter(t => String(t.date || '').startsWith(String(year)));
+  populateAhorroPeriodSelects();
+  const periodLabel = ahorroPeriodLabel();
+  const yearTxs = txsInAhorroPeriod();
   const ingresos = yearTxs.filter(t => t.type === 'INGRESO').reduce((s, t) => s + txAmount(t), 0);
   const gastos = yearTxs.filter(t => t.type === 'GASTO').reduce((s, t) => s + txAmount(t), 0);
   const balance = ingresos - gastos;
@@ -2915,29 +2964,30 @@ function runSavingsAnalysis() {
   strange.sort((a, b) => Math.abs(b.lastAmt - b.med) - Math.abs(a.lastAmt - a.med));
 
   const tips = [];
-  if (ingresos <= 0) tips.push('No hay ingresos registrados este año, así que el margen de ahorro no se puede medir todavía.');
-  else if (tasa < 10) tips.push(`La tasa de ahorro de ${year} es ${fmtPct(tasa)}. Hay margen si los gastos bajan aunque sea un poco respecto a los ingresos.`);
-  else tips.push(`La tasa de ahorro de ${year} es ${fmtPct(tasa)}. El margen está en los gastos que más pesan, no en recortar a ciegas.`);
+  if (ingresos <= 0) tips.push(`No hay ingresos registrados en ${periodLabel}, así que el margen de ahorro no se puede medir todavía.`);
+  else if (balance < 0) tips.push(`En ${periodLabel} los gastos superan los ingresos en ${fmt(Math.abs(balance))}. El primer margen está en los gastos que más pesan.`);
+  else if (tasa < 10) tips.push(`La tasa de ahorro de ${periodLabel} es ${fmtPct(tasa)}. Hay margen si los gastos bajan aunque sea un poco respecto a los ingresos.`);
+  else tips.push(`La tasa de ahorro de ${periodLabel} es ${fmtPct(tasa)}. El margen está en los gastos que más pesan, no en recortar a ciegas.`);
   if (discTotal > 0 && gastos > 0) {
     tips.push(`Ocio, restaurantes, tecnología, viajes, ropa y cuidado suman ${fmt(discTotal)} (${fmtPct(discTotal / gastos * 100)} de los gastos). Ahí suele haber más margen que en vivienda o suministros.`);
   }
-  if (subTotal > 0) tips.push(`Las suscripciones marcadas suman ${fmt(subTotal)} en ${year}. Conviene repasar una a una si todavía las usas.`);
+  if (subTotal > 0) tips.push(`Las suscripciones marcadas suman ${fmt(subTotal)} en ${periodLabel}. Conviene repasar una a una si todavía las usas.`);
   if (strange.length) tips.push(`Hay ${strange.length} cargo${strange.length === 1 ? '' : 's'} recurrente${strange.length === 1 ? '' : 's'} cuyo último importe se aleja de lo habitual.${strange.length > 8 ? ' Abajo se ven los 8 que más se alejan.' : ''}`);
   if (!tips.length) tips.push('Con los datos actuales no aparece un margen claro. Revisa igualmente las suscripciones.');
 
   box.innerHTML = `
     <div class="ahorro-card">
-      <h3>Margen de mejora · ${year}</h3>
+      <h3>Margen de mejora · ${periodLabel}</h3>
       <p>Ingresos <strong>${fmt(ingresos)}</strong> · Gastos <strong>${fmt(gastos)}</strong> · Balance <strong>${fmt(balance)}</strong> · Ahorro <strong>${fmtPct(tasa)}</strong></p>
       <ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul>
     </div>
     <div class="ahorro-card">
       <h3>Gastos que más pesan</h3>
-      ${topCats.length ? `<ul>${topCats.map(c => `<li><strong>${escapeHtml(c)}</strong>: ${fmt(gastoMap[c].amount)} · ${gastoMap[c].count} movimientos</li>`).join('')}</ul>` : '<p>No hay gastos en este año.</p>'}
+      ${topCats.length ? `<ul>${topCats.map(c => `<li><strong>${escapeHtml(c)}</strong>: ${fmt(gastoMap[c].amount)} · ${gastoMap[c].count} movimiento${gastoMap[c].count === 1 ? '' : 's'}</li>`).join('')}</ul>` : `<p>No hay gastos en ${periodLabel}.</p>`}
     </div>
     <div class="ahorro-card">
       <h3>Suscripciones: ¿siguen haciendo falta?</h3>
-      ${subRows.length ? `<ul>${subRows.map(name => `<li><strong>${escapeHtml(name)}</strong>: ${fmt(subMap[name].amount)} en ${subMap[name].count} cargo${subMap[name].count === 1 ? '' : 's'} · último ${escapeHtml(subMap[name].last)}</li>`).join('')}</ul>` : '<p>No hay gastos marcados como suscripción en este año.</p>'}
+      ${subRows.length ? `<ul>${subRows.map(name => `<li><strong>${escapeHtml(name)}</strong>: ${fmt(subMap[name].amount)} en ${subMap[name].count} cargo${subMap[name].count === 1 ? '' : 's'} · último ${escapeHtml(subMap[name].last)}</li>`).join('')}</ul>` : `<p>No hay gastos marcados como suscripción en ${periodLabel}.</p>`}
     </div>
     <div class="ahorro-card">
       <h3>Cargos recurrentes extraños</h3>
