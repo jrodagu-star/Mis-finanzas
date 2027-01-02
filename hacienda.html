@@ -640,6 +640,17 @@ function readJson(key) {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { return []; }
 }
 
+function pctIrpf(irpf, bruto) {
+  if (!(Number(bruto) > 0)) return '—';
+  return (Number(irpf) / Number(bruto) * 100).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+}
+
+function monthLabel(ym) {
+  const names = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const m = Number(String(ym).slice(5, 7));
+  return (names[m - 1] || ym) + ' ' + String(ym).slice(0, 4);
+}
+
 function renderTaxEstimate(year, kind) {
   const panel = document.getElementById('panel-' + year);
   if (!panel) return;
@@ -650,6 +661,16 @@ function renderTaxEstimate(year, kind) {
   const irpf = nominas.reduce((s, n) => s + (Number(n.irpf) || 0), 0);
   const otros = txs.filter(t => t.type === 'INGRESO' && t.cat !== 'Nómina').reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const meses = [...new Set(nominas.map(n => n.fecha))].sort();
+  const byMonth = {};
+  nominas.forEach(n => {
+    const key = String(n.fecha || '').slice(0, 7);
+    if (!key) return;
+    if (!byMonth[key]) byMonth[key] = { bruto: 0, irpf: 0, count: 0 };
+    byMonth[key].bruto += Number(n.bruto) || 0;
+    byMonth[key].irpf += Number(n.irpf) || 0;
+    byMonth[key].count++;
+  });
+  const monthKeys = Object.keys(byMonth).sort();
   const title = kind === 'estimacion' ? 'Estimación del año en curso' : 'Simulacro de borrador';
   const status = kind === 'estimacion' ? 'Estimación' : 'Borrador';
   const note = kind === 'estimacion'
@@ -672,7 +693,7 @@ function renderTaxEstimate(year, kind) {
     <div class="kpi-grid">
       <div class="kpi-card c-accent"><div class="kpi-label">Salario bruto</div><div class="kpi-value">${euro(bruto)}</div><div class="kpi-sub">Suma de nóminas de ${year}</div></div>
       <div class="kpi-card c-green"><div class="kpi-label">Salario neto</div><div class="kpi-value">${euro(neto)}</div><div class="kpi-sub">Líquido de las nóminas registradas</div></div>
-      <div class="kpi-card c-purple"><div class="kpi-label">IRPF retenido</div><div class="kpi-value">${euro(irpf)}</div><div class="kpi-sub">Retenciones de las nóminas registradas</div></div>
+      <div class="kpi-card c-purple"><div class="kpi-label">IRPF retenido</div><div class="kpi-value">${euro(irpf)}</div><div class="kpi-sub">${pctIrpf(irpf, bruto)} del bruto anual · retenciones de las nóminas registradas</div></div>
       <div class="kpi-card c-blue"><div class="kpi-label">Otros ingresos</div><div class="kpi-value">${euro(otros)}</div><div class="kpi-sub">Ingresos de contabilidad que no son nómina</div></div>
     </div>
     <div class="box">
@@ -680,8 +701,20 @@ function renderTaxEstimate(year, kind) {
       ${nominas.length ? nominas.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(n => `
         <div class="row-item">
           <div><div class="label">${escapeHtml(n.fecha)}</div><div class="note">${escapeHtml(n.empresa || 'Nómina')}</div></div>
-          <div style="text-align:right"><div class="value">${euro(n.bruto)} bruto</div><div class="note">${euro(n.neto)} neto · IRPF ${euro(n.irpf)}</div></div>
+          <div style="text-align:right"><div class="value">${euro(n.bruto)} bruto</div><div class="note">${euro(n.neto)} neto · IRPF ${euro(n.irpf)} · ${pctIrpf(n.irpf, n.bruto)}</div></div>
         </div>`).join('') : '<div class="row-item"><div class="note">Cuando haya nóminas de este año, aparecerán aquí.</div></div>'}
+    </div>
+    <div class="box" style="margin-top:16px">
+      <h3><span class="dot" style="background:var(--purple)"></span> IRPF retenido por meses</h3>
+      ${monthKeys.length ? monthKeys.map(key => `
+        <div class="row-item">
+          <div><div class="label">${escapeHtml(monthLabel(key))}</div><div class="note">${byMonth[key].count} nómina${byMonth[key].count === 1 ? '' : 's'} · bruto ${euro(byMonth[key].bruto)}</div></div>
+          <div style="text-align:right"><div class="value">${euro(byMonth[key].irpf)}</div><div class="note">${pctIrpf(byMonth[key].irpf, byMonth[key].bruto)} del bruto</div></div>
+        </div>`).join('') : '<div class="row-item"><div class="note">Sin meses con nómina en este año.</div></div>'}
+      <div class="row-item" style="font-weight:700">
+        <div><div class="label">Total ${year}</div><div class="note">Bruto ${euro(bruto)}</div></div>
+        <div style="text-align:right"><div class="value">${euro(irpf)}</div><div class="note">${pctIrpf(irpf, bruto)} del bruto anual</div></div>
+      </div>
     </div>`;
 }
 
