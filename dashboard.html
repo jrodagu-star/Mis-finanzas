@@ -836,6 +836,11 @@
           <h3 style="font-size:.85rem;font-weight:600;margin-bottom:12px">Detalle de aportaciones</h3>
           <div style="overflow-x:auto"><table id="table-hist-detalle-panel"></table></div>
         </div>
+        <div id="detalle-cartera-movs" hidden style="margin-top:18px">
+          <h3 style="font-size:.85rem;font-weight:600;margin-bottom:12px">Movimientos de la cartera</h3>
+          <p id="detalle-cartera-movs-note" style="font-size:.78rem;color:var(--muted);margin:0 0 10px"></p>
+          <div style="overflow-x:auto"><table id="table-cartera-movs"></table></div>
+        </div>
       </div>
     </div>
 
@@ -1836,6 +1841,7 @@ function qtyDecimalsForPosition(posOrTx) {
 }
 
 function fmt(n) { return new Intl.NumberFormat('es-ES', { style:'currency', currency:'EUR', maximumFractionDigits:0 }).format(n); }
+function fmtCents(n) { return new Intl.NumberFormat('es-ES', { style:'currency', currency:'EUR', minimumFractionDigits:2, maximumFractionDigits:2 }).format(n); }
 function fmtPrice(n) {
   return new Intl.NumberFormat('es-ES', {
     style: 'currency',
@@ -3987,12 +3993,12 @@ function getHistoryEntriesForPosition(posId) {
     const entries = hist.entries.slice();
     const shares = entries.reduce((s, e) => s + (Number(e.shares) || 0), 0);
     const nav = shares > 1e-8 && Number(pos?.value) > 0 ? Number(pos.value) / shares : null;
-    if (!nav) return entries;
-    return entries.map(e => {
+    const base = !nav ? entries : entries.map(e => {
       const lotShares = Number(e.shares) || 0;
       const marketValue = lotShares * nav;
       return { ...e, marketValue, fiscalResult: marketValue - (Number(e.amount) || 0) };
     });
+    return appendCarteraAportaciones(posId, base);
   }
 
 
@@ -4243,6 +4249,8 @@ function showHistory(posId) {
     const tEl = document.getElementById('table-hist-detalle-panel');
 
     if (tEl) tEl.innerHTML = `<tbody><tr><td style="color:var(--muted);padding:12px 0">Sin historial de aportaciones registrado para esta posición.</td></tr></tbody>`;
+
+    renderCarteraMovements(posId);
 
     panel.scrollIntoView({ behavior:'smooth', block:'nearest' });
 
@@ -4528,9 +4536,10 @@ function showHistory(posId) {
 
       ? '<span class="badge" style="background:#450a0a;color:#fca5a5">VENTA</span>'
 
-      : '<span class="badge" style="background:#14532d;color:#86efac">COMPRA</span>');
+      : `<span class="badge" style="background:#14532d;color:#86efac">${Number(posId) === 9 ? 'APORTACIÓN' : 'COMPRA'}</span>`);
 
     const pctCell = (!isSell && totalAportado > 0) ? `${(e.amount / totalAportado * 100).toFixed(1)}%` : '–';
+    const carteraSinLote = Number(posId) === 9 && !isSell && !(Number(e.shares) > 0) && !(Number(e.marketValue) > 0);
 
     tbody += `<tr>
 
@@ -4540,13 +4549,13 @@ function showHistory(posId) {
 
       <td style="text-align:right;font-weight:700;color:${isSell?'var(--green)':'var(--text)'}">${fmt(e.amount)}</td>
 
-      <td style="text-align:right;color:var(--muted)">${formatDecimalTrim(e.shares, DEC_SHARE_QTY)}</td>
+      <td style="text-align:right;color:var(--muted)">${carteraSinLote ? '–' : formatDecimalTrim(e.shares, DEC_SHARE_QTY)}</td>
 
-      <td style="text-align:right;color:var(--accent2)">${formatDecimalTrim(e.price, DEC_MONEY)} €</td>
+      <td style="text-align:right;color:var(--accent2)">${carteraSinLote ? '–' : formatDecimalTrim(e.price, DEC_MONEY) + ' €'}</td>
 
-      <td style="text-align:right">${isSell ? '–' : fmt(e.marketValue)}</td>
+      <td style="text-align:right">${isSell || carteraSinLote ? '–' : fmt(e.marketValue)}</td>
 
-      <td style="text-align:right;color:${rfColor};font-weight:600">${rf == null ? '–' : ((rf>=0?'+':'') + fmt(rf))}</td>
+      <td style="text-align:right;color:${rfColor};font-weight:600">${rf == null || carteraSinLote ? '–' : ((rf>=0?'+':'') + fmt(rf))}</td>
 
       <td style="text-align:right;color:var(--muted)">${pctCell}</td>
 
@@ -4574,7 +4583,7 @@ function showHistory(posId) {
 
   tEl.innerHTML += tbody;
 
-
+  renderCarteraMovements(posId);
 
   panel.scrollIntoView({ behavior:'smooth', block:'nearest' });
 
@@ -5304,6 +5313,88 @@ function isAportacionProduct(pos) {
   if (APORTACION_PRODUCT_IDS.has(pos.id)) return true;
   const name = String(pos.name || '').toLowerCase();
   return name.includes('cartera indie');
+}
+
+const CARTERA_MOVEMENT_LABELS = {
+  subscription: 'Suscripción',
+  interest: 'Intereses',
+  management_fee: 'Comisión de gestión',
+  vat: 'IVA',
+  custody: 'Custodia'
+};
+
+function isCarteraCashMovement(tx) {
+  return !!(tx && (tx.cashMovement || tx.movementKind));
+}
+
+function carteraMovementLabel(tx) {
+  return CARTERA_MOVEMENT_LABELS[tx?.movementKind] || 'Movimiento';
+}
+
+function carteraMovementSignedAmount(tx) {
+  const amount = Math.abs(Number(tx?.totalCost) || Number(tx?.gross) || 0);
+  return tx?.movementKind === 'interest' ? amount : -amount;
+}
+
+function appendCarteraAportaciones(posId, entries) {
+  if (Number(posId) !== 9) return entries;
+  const seen = new Set(entries.map(e => `${e.date}|${Number(e.amount).toFixed(2)}`));
+  const extra = allInvestmentTransactionsRaw()
+    .filter(tx => Number(tx.positionId) === 9 && tx.isAportacion && !isCarteraCashMovement(tx) && !isSellTx(tx))
+    .map(tx => {
+      const date = String(tx.datetime || '').slice(0, 10);
+      const amount = Math.abs(Number(tx.aportacion ?? tx.totalCost ?? tx.gross) || 0);
+      return {
+        date,
+        label: date ? new Date(date + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : (tx.note || 'Aportación'),
+        amount,
+        shares: 0,
+        price: 0,
+        marketValue: 0,
+        fiscalResult: 0,
+        tipo: 'COMPRA'
+      };
+    })
+    .filter(e => e.date && e.amount > 0 && !seen.has(`${e.date}|${e.amount.toFixed(2)}`));
+  return entries.concat(extra).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+function renderCarteraMovements(posId) {
+  const box = document.getElementById('detalle-cartera-movs');
+  const table = document.getElementById('table-cartera-movs');
+  const note = document.getElementById('detalle-cartera-movs-note');
+  if (!box || !table) return;
+  if (Number(posId) !== 9) {
+    box.hidden = true;
+    table.innerHTML = '';
+    return;
+  }
+  const rows = investmentTransactions
+    .filter(tx => Number(tx.positionId) === 9 && isCarteraCashMovement(tx))
+    .sort((a, b) => txDateTimeSortKey(b.datetime).localeCompare(txDateTimeSortKey(a.datetime)));
+  box.hidden = false;
+  if (note) {
+    note.textContent = rows.length
+      ? 'Suscripciones internas, intereses y comisiones del extracto. No cambian el importe invertido: ese importe ya incluye las aportaciones.'
+      : 'Todavía no hay suscripciones, intereses ni comisiones registrados para esta cartera.';
+  }
+  if (!rows.length) {
+    table.innerHTML = '<tbody><tr><td style="color:var(--muted);padding:12px 0">Sin movimientos internos.</td></tr></tbody>';
+    return;
+  }
+  const body = rows.map(tx => {
+    const signed = carteraMovementSignedAmount(tx);
+    const color = signed >= 0 ? 'var(--green)' : 'var(--text)';
+    const date = String(tx.datetime || '').slice(0, 10);
+    const dateLabel = date ? new Date(date + 'T12:00:00').toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+    return `<tr>
+      <td>${dateLabel}</td>
+      <td>${carteraMovementLabel(tx)}</td>
+      <td>${tx.fund || tx.note || '—'}</td>
+      <td style="text-align:right;font-weight:700;color:${color}">${signed >= 0 ? '+' : '−'}${fmtCents(Math.abs(signed))}</td>
+    </tr>`;
+  }).join('');
+  table.innerHTML = `<thead><tr><th>Fecha</th><th>Tipo</th><th>Concepto</th><th style="text-align:right">Importe</th></tr></thead><tbody>${body}</tbody>`;
 }
 
 function isSellTx(tx) {
@@ -6224,6 +6315,11 @@ function formatCryptoQty(qty) {
 }
 
 function formatTxQtyDisplay(tx) {
+  if (isCarteraCashMovement(tx)) {
+    const signed = carteraMovementSignedAmount(tx);
+    const color = signed >= 0 ? 'var(--green)' : 'var(--accent2)';
+    return `<span style="color:${color};font-weight:600">${signed >= 0 ? '+' : '−'}${fmtCents(Math.abs(signed))}</span>`;
+  }
   if (tx.isAportacion) {
     const amt = fmt(Math.abs(tx.aportacion ?? tx.gross ?? tx.totalCost));
     const tag = isTransferOutTx(tx) ? 'traspaso' : isTransferInTx(tx) ? 'traspaso' : (isSellTx(tx) ? 'retiro' : 'aport.');
@@ -6342,6 +6438,7 @@ function getOrCreateTxDestPosition(sourcePos) {
 }
 
 function applyTransactionToPosition(tx, sign = 1) {
+  if (isCarteraCashMovement(tx)) return;
   const pos = positions.find(p => p.id === tx.positionId);
   if (!pos) return;
 
@@ -6646,6 +6743,10 @@ async function saveTransferTransaction(dateTime, note, saveBtn) {
 async function saveInvestmentTransaction() {
   const saveBtn = document.getElementById('tx-save-btn');
   if (saveBtn?.dataset.saving === '1') return;
+  if (editingOriginalTx && isCarteraCashMovement(editingOriginalTx)) {
+    alert('Este movimiento del extracto de la cartera se puede eliminar, pero no se edita como una aportación.');
+    return;
+  }
 
   const dateTime = getTxDateTimeFromInputs();
   const note = document.getElementById('tx-note').value.trim();
@@ -6906,6 +7007,10 @@ function deleteTransactionProduct() {
 function editInvestmentTransaction(id) {
   const tx = findAnyTransaction(id);
   if (!tx) return;
+  if (isCarteraCashMovement(tx)) {
+    alert('Este movimiento del extracto de la cartera se puede eliminar, pero no se edita como una aportación.');
+    return;
+  }
   editingOriginalTx = JSON.parse(JSON.stringify(tx));
   editingVirtualId = tx.source && tx.source !== 'manual' ? String(tx.id) : null;
   editingTransactionId = (!editingVirtualId) ? tx.id : null;
@@ -7266,6 +7371,10 @@ function renderTxHistoryRow(tx) {
     origenHtml = '<span style="color:var(--accent2);font-weight:600">Histórico</span>';
   } else if (tx.source === 'crypto') {
     origenHtml = '<span style="color:#f59e0b;font-weight:600">Cripto</span>';
+  } else if (isCarteraCashMovement(tx)) {
+    origenHtml = `<span style="color:var(--accent2);font-weight:600">${carteraMovementLabel(tx)}</span>`;
+  } else if (tx.isAportacion) {
+    origenHtml = '<span style="color:var(--green);font-weight:600">Aportación</span>';
   } else {
     origenHtml = '<span style="color:var(--green);font-weight:600">Compra</span>';
   }
@@ -7275,10 +7384,10 @@ function renderTxHistoryRow(tx) {
       <td><strong>${tx.product}</strong></td>
       <td>${tx.sector || 'Sin sector'}</td>
       <td>${formatTxQtyDisplay(tx)}</td>
-      <td>${tx.isAportacion ? '—' : fmtPrice(Math.abs(tx.price || 0))}</td>
+      <td>${tx.isAportacion || isCarteraCashMovement(tx) ? '—' : fmtPrice(Math.abs(tx.price || 0))}</td>
       <td>${fmt(Math.abs(tx.fee || 0))}</td>
       <td>${isSellTx(tx) && !isTransferTx(tx) ? fmt(Math.abs(tx.retention || 0)) : '—'}</td>
-      <td><strong>${fmt(Math.abs(tx.totalCost || 0))}</strong></td>
+      <td><strong>${isCarteraCashMovement(tx) ? fmtCents(Math.abs(tx.totalCost || 0)) : fmt(Math.abs(tx.totalCost || 0))}</strong></td>
       <td style="color:var(--muted)">${tx.note || '—'}</td>
       <td style="white-space:nowrap">
         <button class="btn btn-secondary" style="padding:3px 8px;font-size:.72rem;margin-right:4px" onclick='editInvestmentTransaction(${idJson})'>✏️ Editar</button>
@@ -7547,6 +7656,7 @@ function renderTxGraficos() {
   const bySector = {};
   const chartTransactions = getFilteredTransactionsForCharts();
   chartTransactions.forEach(tx => {
+    if (isCarteraCashMovement(tx)) return;
     const signedCost = isSellTx(tx) ? -Math.abs(Number(tx.totalCost) || 0) : Math.abs(Number(tx.totalCost) || 0);
     byProductAmount[tx.product] = (byProductAmount[tx.product] || 0) + signedCost;
     const qtyVal = tx.isAportacion ? (tx.aportacion ?? tx.gross ?? tx.totalCost) : tx.qty;
