@@ -214,8 +214,16 @@
     }
     .detalle-pos-card.pos-active .detalle-pos-name { color: var(--green); }
     .detalle-pos-card.pos-inactive .detalle-pos-name { color: var(--red); }
-    .detalle-pos-card.antigua-compacta { padding: 7px 10px; }
+    .detalle-pos-card.antigua-compacta { padding: 8px 10px; }
     .detalle-pos-card.antigua-compacta .detalle-pos-name { margin-bottom: 2px; }
+    .detalle-pos-dates {
+      margin-top: 5px; font-size: .78rem; font-weight: 700; color: var(--text);
+      letter-spacing: .01em;
+    }
+    .detalle-pos-result { margin-top: 3px; font-size: .76rem; font-weight: 700; }
+    .detalle-pos-result.gain { color: var(--green); }
+    .detalle-pos-result.loss { color: var(--red); }
+    .detalle-pos-result.flat { color: var(--muted); font-weight: 600; }
     .detalle-pos-name { font-size: .8rem; font-weight: 600; line-height: 1.3; margin-bottom: 6px; }
     .cash-account-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .cash-account-grid label { display: block; font-size: .72rem; color: var(--muted); margin-bottom: 3px; }
@@ -801,7 +809,7 @@
       </section>
       <section class="detalle-section" id="detalle-antiguas-section">
         <h2 class="detalle-section-title">Inversiones antiguas</h2>
-        <p class="detalle-section-note">Ordenadas por tipo de activo, con la fecha de apertura y de cierre.</p>
+        <p class="detalle-section-note">Ordenadas por tipo de activo. Las criptomonedas van aparte del resto de alternativos. En cada una se ve el mes y el año de apertura y de cierre, y la ganancia o pérdida al cerrar.</p>
         <div id="detalle-antiguas-board" class="detalle-board"></div>
       </section>
       <div id="detalle-history-panel" class="detalle-history-panel" hidden>
@@ -4661,7 +4669,47 @@ function formatDetalleLifeDate(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'Sin fecha';
   const d = new Date(day + 'T12:00:00');
   if (Number.isNaN(d.getTime())) return 'Sin fecha';
-  return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return d.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+}
+
+function isDetalleCrypto(pos) {
+  if (!pos) return false;
+  if (CRYPTO_POSITION_IDS.has(pos.id)) return true;
+  return ['USDC', 'USDT', 'DAI', 'BTC', 'ETH', 'XRP', 'BNB', 'BTM'].includes(String(pos.isin || '').toUpperCase());
+}
+
+function detalleGroupKey(pos, antigua) {
+  if (antigua && isDetalleCrypto(pos)) return 'CRIPTO';
+  return pos.tipo || 'ALT';
+}
+
+function positionCloseResult(pos) {
+  const sells = allInvestmentTransactionsRaw()
+    .filter(tx => Number(tx.positionId) === Number(pos.id) && isSellTx(tx));
+  if (!sells.length) return { kind: 'unknown' };
+  const sales = sells.filter(tx => tx.side !== 'transfer_out' && !tx.isTransfer);
+  if (!sales.length) return { kind: 'transfer' };
+  let amount = 0;
+  let known = false;
+  sales.forEach(tx => {
+    const proceeds = Math.abs(Number(tx.totalCost) || Number(tx.gross) || 0);
+    const basis = Number(tx.costBasis);
+    if (!Number.isFinite(basis)) return;
+    amount += proceeds - basis;
+    known = true;
+  });
+  if (!known) return { kind: 'unknown' };
+  if (Math.abs(amount) < 0.005) return { kind: 'flat', amount: 0 };
+  return { kind: amount > 0 ? 'gain' : 'loss', amount };
+}
+
+function detalleCloseResultHtml(pos) {
+  const result = positionCloseResult(pos);
+  if (result.kind === 'transfer') return '<div class="detalle-pos-result flat">Traspaso · sin ganancia fiscal</div>';
+  if (result.kind === 'unknown') return '<div class="detalle-pos-result flat">Resultado sin datos</div>';
+  if (result.kind === 'flat') return '<div class="detalle-pos-result flat">Sin ganancia ni pérdida</div>';
+  const label = result.kind === 'gain' ? 'Ganancia' : 'Pérdida';
+  return `<div class="detalle-pos-result ${result.kind}">${label} ${fmt(Math.abs(result.amount))}</div>`;
 }
 
 function positionLifeDates(pos) {
@@ -4690,7 +4738,8 @@ function renderDetallePosCard(p, { antigua = false } = {}) {
     return `<div class="detalle-pos-card antigua-compacta ${statusClass} closed" id="detalle-card-${p.id}" onclick="selectDetallePosition(${p.id})">
         <div class="detalle-pos-name">${p.name}</div>
         <div class="detalle-pos-sub">${p.broker || '–'}</div>
-        <div class="detalle-pos-sub">Apertura ${formatDetalleLifeDate(life.opened)} · Cierre ${formatDetalleLifeDate(life.closed)}</div>
+        <div class="detalle-pos-dates">${formatDetalleLifeDate(life.opened)} → ${formatDetalleLifeDate(life.closed)}</div>
+        ${detalleCloseResultHtml(p)}
       </div>`;
   }
   const cashBits = isAccountLiquidity(p) ? cashAccountSummary(p) : '';
@@ -4755,12 +4804,17 @@ function renderFundValuesList() {
 function detalleTypeColumnsHtml(list, { antigua = false } = {}) {
   const byTipo = {};
   list.forEach(p => {
-    const t = p.tipo || 'ALT';
+    const t = detalleGroupKey(p, antigua);
     if (!byTipo[t]) byTipo[t] = [];
     byTipo[t].push(p);
   });
-  const tipos = DETALLE_TYPE_ORDER.filter(t => byTipo[t]?.length);
+  const order = antigua
+    ? ['RV', 'RF', 'MIX', 'ALT', 'CRIPTO', 'PP', 'CASH']
+    : DETALLE_TYPE_ORDER;
+  const tipos = order.filter(t => byTipo[t]?.length);
   Object.keys(byTipo).forEach(t => { if (!tipos.includes(t)) tipos.push(t); });
+  const labels = { ...TYPE_LABELS, CRIPTO: 'Criptomonedas' };
+  const icons = { ...DETALLE_TYPE_ICONS, CRIPTO: '₿' };
   return tipos.map(tipo => {
     const items = byTipo[tipo].slice().sort((a, b) => {
       if (!antigua) return (b.value || 0) - (a.value || 0);
@@ -4770,7 +4824,7 @@ function detalleTypeColumnsHtml(list, { antigua = false } = {}) {
       return String(a.name).localeCompare(String(b.name), 'es');
     });
     const n = items.length;
-    const icon = DETALLE_TYPE_ICONS[tipo] || '📁';
+    const icon = icons[tipo] || '📁';
     const cards = items.map(p => renderDetallePosCard(p, { antigua })).join('');
     const totalVal = items.reduce((s, p) => s + (Number(p.value) || 0), 0);
     const meta = antigua
@@ -4782,7 +4836,7 @@ function detalleTypeColumnsHtml(list, { antigua = false } = {}) {
       <div class="detalle-col-head">
         <div class="detalle-col-icon ${String(tipo).toLowerCase()}">${icon}</div>
         <div class="detalle-col-meta">
-          <div class="detalle-col-title">${TYPE_LABELS[tipo] || tipo}</div>
+          <div class="detalle-col-title">${labels[tipo] || tipo}</div>
           ${meta}
         </div>
       </div>

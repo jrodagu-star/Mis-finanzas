@@ -98,6 +98,9 @@
     .ahorro-card h3 { font-size: .82rem; margin-bottom: 8px; }
     .ahorro-card p, .ahorro-card li { font-size: .82rem; color: var(--muted); line-height: 1.45; }
     .ahorro-card ul { margin: 6px 0 0 18px; }
+    .ahorro-sub-group { margin-top: 10px; }
+    .ahorro-sub-group h4 { font-size: .78rem; color: var(--text); margin-bottom: 4px; }
+    .ahorro-sub-group .sub-type { color: var(--muted); font-weight: 600; }
     .ahorro-card strong { color: var(--text); }
     @media (max-width: 900px) {
       .annual-grid, .annual-split { grid-template-columns: minmax(0, 1fr); }
@@ -2934,13 +2937,24 @@ function runSavingsAnalysis() {
   const subMap = {};
   subs.forEach(t => {
     const key = t.desc || 'Suscripción';
-    if (!subMap[key]) subMap[key] = { amount: 0, count: 0, last: '' };
+    if (!subMap[key]) subMap[key] = { amount: 0, count: 0, last: '', cat: t.cat || 'Sin categoría', subcat: t.subcat || '' };
     subMap[key].amount += txAmount(t);
     subMap[key].count++;
     if (!subMap[key].last || t.date > subMap[key].last) subMap[key].last = t.date;
+    if (!subMap[key].subcat && t.subcat) subMap[key].subcat = t.subcat;
   });
   const subRows = Object.keys(subMap).sort((a, b) => subMap[b].amount - subMap[a].amount);
   const subTotal = subs.reduce((s, t) => s + txAmount(t), 0);
+  const subByType = {};
+  subRows.forEach(name => {
+    const tipo = subMap[name].cat || 'Sin categoría';
+    if (!subByType[tipo]) subByType[tipo] = [];
+    subByType[tipo].push(name);
+  });
+  const subTypes = Object.keys(subByType).sort((a, b) => {
+    const sum = tipo => subByType[tipo].reduce((s, name) => s + subMap[name].amount, 0);
+    return sum(b) - sum(a);
+  });
 
   const byDesc = {};
   yearTxs.filter(t => t.type === 'GASTO').forEach(t => {
@@ -2987,7 +3001,11 @@ function runSavingsAnalysis() {
     </div>
     <div class="ahorro-card">
       <h3>Suscripciones: ¿siguen haciendo falta?</h3>
-      ${subRows.length ? `<ul>${subRows.map(name => `<li><strong>${escapeHtml(name)}</strong>: ${fmt(subMap[name].amount)} en ${subMap[name].count} cargo${subMap[name].count === 1 ? '' : 's'} · último ${escapeHtml(subMap[name].last)}</li>`).join('')}</ul>` : `<p>No hay gastos marcados como suscripción en ${periodLabel}.</p>`}
+      ${subTypes.length ? subTypes.map(tipo => {
+        const names = subByType[tipo];
+        const total = names.reduce((s, name) => s + subMap[name].amount, 0);
+        return `<div class="ahorro-sub-group"><h4>${escapeHtml(tipo)} · ${fmt(total)}</h4><ul>${names.map(name => `<li><strong>${escapeHtml(name)}</strong>${subMap[name].subcat ? ` <span class="sub-type">· ${escapeHtml(subMap[name].subcat)}</span>` : ''}: ${fmt(subMap[name].amount)} en ${subMap[name].count} cargo${subMap[name].count === 1 ? '' : 's'} · último ${escapeHtml(subMap[name].last)}</li>`).join('')}</ul></div>`;
+      }).join('') : `<p>No hay gastos marcados como suscripción en ${periodLabel}.</p>`}
     </div>
     <div class="ahorro-card">
       <h3>Cargos recurrentes extraños</h3>

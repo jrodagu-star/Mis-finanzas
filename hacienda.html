@@ -688,6 +688,8 @@ function renderTaxEstimate(year, kind) {
   const colegio = txs.filter(t => t.type === 'GASTO' && t.cat === 'Colegios profesionales').reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const donaciones = txs.filter(t => t.type === 'GASTO' && t.cat === 'Donaciones').reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const ahorro = txs.filter(t => t.type === 'INGRESO' && t.cat === 'Inversiones y dividendos').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const pensionInfo = pensionContributions(year);
+  const saleInfo = investmentSaleResult(year);
   const saved = readEstimateInputs(year);
   const monthsWithPay = monthKeys.length;
   const canProject = kind === 'estimacion' && monthsWithPay > 0 && monthsWithPay < 12;
@@ -736,14 +738,15 @@ function renderTaxEstimate(year, kind) {
     </div>
     <div class="box" id="tax-est-${year}" hidden>
       <h3><span class="dot" style="background:var(--green)"></span> Estimación aproximada · ejercicio ${year}</h3>
-      <p class="est-note">Cálculo orientativo con la escala de Madrid, las nóminas registradas y los datos que indiques. No sustituye el borrador ni la declaración de Hacienda.</p>
+      <p class="est-note">Cálculo orientativo con la escala de Madrid, las nóminas, el plan de pensiones y las ventas de Inversiones. Puedes corregir los importes. No sustituye el borrador ni la declaración de Hacienda.</p>
       ${canProject ? `<label class="est-check"><input type="checkbox" id="est-project-${year}" ${saved.project ? 'checked' : ''} onchange="runTaxEstimate(${year})"> Proyectar el resto del año con la media de las nóminas registradas</label>` : ''}
       <div class="est-grid">
         <div><label for="est-ss-${year}">Seguridad Social de las nóminas registradas</label><input type="number" step="0.01" min="0" id="est-ss-${year}" value="${saved.ss ?? ss.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
         <div><label for="est-colegio-${year}">Colegio profesional</label><input type="number" step="0.01" min="0" id="est-colegio-${year}" value="${saved.colegio ?? (colegio || 241).toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
-        <div><label for="est-pension-${year}">Plan de pensiones</label><input type="number" step="0.01" min="0" max="1500" id="est-pension-${year}" value="${saved.pension ?? 0}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-pension-${year}">Plan de pensiones aportado</label><input type="number" step="0.01" min="0" max="1500" id="est-pension-${year}" value="${saved.pensionTouched ? saved.pension : pensionInfo.amount.toFixed(2)}" oninput="markEstimateTouched(${year}, 'pension'); runTaxEstimate(${year})"></div>
         <div><label for="est-piso-${year}">Imputación del piso</label><input type="number" step="0.01" min="0" id="est-piso-${year}" value="${saved.piso ?? 596}" oninput="runTaxEstimate(${year})"></div>
-        <div><label for="est-ahorro-${year}">Intereses, dividendos y ganancias</label><input type="number" step="0.01" min="0" id="est-ahorro-${year}" value="${saved.ahorro ?? ahorro.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-ahorro-${year}">Intereses y dividendos</label><input type="number" step="0.01" min="0" id="est-ahorro-${year}" value="${saved.ahorro ?? ahorro.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-ventas-${year}">Ganancias o pérdidas por ventas</label><input type="number" step="0.01" id="est-ventas-${year}" value="${saved.ventasTouched ? saved.ventas : saleInfo.net.toFixed(2)}" oninput="markEstimateTouched(${year}, 'ventas'); runTaxEstimate(${year})"></div>
         <div><label for="est-dona-${year}">Donaciones</label><input type="number" step="0.01" min="0" id="est-dona-${year}" value="${saved.dona ?? donaciones.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
         <div><label for="est-partido-${year}">Cuotas a partido político</label><input type="number" step="0.01" min="0" id="est-partido-${year}" value="${saved.partido ?? 0}" oninput="runTaxEstimate(${year})"></div>
       </div>
@@ -798,6 +801,49 @@ function numInput(id) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function signedInput(id) {
+  const n = Number(document.getElementById(id)?.value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function markEstimateTouched(year, field) {
+  const saved = readEstimateInputs(year);
+  saved[field + 'Touched'] = true;
+  saved[field] = field === 'ventas' ? signedInput('est-ventas-' + year) : numInput('est-pension-' + year);
+  localStorage.setItem('hac_irpf_est_' + year, JSON.stringify(saved));
+}
+
+function pensionContributions(year) {
+  const positions = readJson('inv_positions');
+  const ids = new Set((Array.isArray(positions) ? positions : []).filter(p => p.tipo === 'PP').map(p => Number(p.id)));
+  const txs = readJson('inv_transactions');
+  const amount = (Array.isArray(txs) ? txs : []).reduce((sum, tx) => {
+    if (!ids.has(Number(tx.positionId))) return sum;
+    if (!String(tx.datetime || '').startsWith(String(year))) return sum;
+    if (tx.side === 'sell' || tx.side === 'transfer_out' || tx.isSell) return sum;
+    return sum + Math.abs(Number(tx.totalCost) || Number(tx.aportacion) || 0);
+  }, 0);
+  return { amount };
+}
+
+function investmentSaleResult(year) {
+  const txs = readJson('inv_transactions');
+  let gains = 0;
+  let losses = 0;
+  (Array.isArray(txs) ? txs : []).forEach(tx => {
+    if (!String(tx.datetime || '').startsWith(String(year))) return;
+    if (tx.side === 'transfer_out' || tx.side === 'transfer_in' || tx.isTransfer) return;
+    if (!(tx.side === 'sell' || tx.isSell)) return;
+    const basis = Number(tx.costBasis);
+    if (!Number.isFinite(basis)) return;
+    const proceeds = Math.abs(Number(tx.totalCost) || Number(tx.gross) || 0);
+    const result = proceeds - basis;
+    if (result >= 0) gains += result;
+    else losses += -result;
+  });
+  return { gains, losses, net: gains - losses };
+}
+
 function toggleTaxEstimate(year) {
   const box = document.getElementById('tax-est-' + year);
   if (!box) return;
@@ -826,20 +872,24 @@ function runTaxEstimate(year) {
   const pension = Math.min(1500, numInput('est-pension-' + year));
   const piso = numInput('est-piso-' + year);
   const ahorro = numInput('est-ahorro-' + year);
+  const ventas = signedInput('est-ventas-' + year);
+  const baseAhorro = Math.max(0, ahorro + ventas);
   const dona = numInput('est-dona-' + year);
   const partido = numInput('est-partido-' + year);
   const rendimiento = Math.max(0, bruto - ss - colegio - 2000);
   const baseGeneral = Math.max(0, rendimiento + piso - pension);
   const cuotaGeneral = cuotaGeneralMadrid(baseGeneral);
-  const cuotaAhorro = scaleTax(ahorro, EST_SAVE_SCALE);
+  const cuotaAhorro = scaleTax(baseAhorro, EST_SAVE_SCALE);
   const cuotaIntegra = cuotaGeneral + cuotaAhorro;
   const dedDona = Math.min(donationDeduction(dona), baseGeneral * 0.10);
   const dedPartido = Math.min(partido, 600) * 0.20;
   const cuotaLiquida = Math.max(0, cuotaIntegra - dedDona - dedPartido);
   const resultado = retenido - cuotaLiquida;
   const devolucion = resultado >= 0;
+  const prev = readEstimateInputs(year);
   localStorage.setItem('hac_irpf_est_' + year, JSON.stringify({
-    open: true, project, ss: numInput('est-ss-' + year), colegio, pension, piso, ahorro, dona, partido,
+    open: true, project, ss: numInput('est-ss-' + year), colegio, pension, piso, ahorro, ventas, dona, partido,
+    pensionTouched: !!prev.pensionTouched, ventasTouched: !!prev.ventasTouched,
   }));
   const titulo = devolucion ? 'Te devolverían aproximadamente' : 'Tendrías que pagar aproximadamente';
   result.innerHTML = `
@@ -857,7 +907,7 @@ function runTaxEstimate(year) {
       <div class="funnel-step"><span class="fs-icon">📊</span><span class="fs-label">Rendimiento neto + piso</span><span class="fs-value">${euro(rendimiento + piso)}</span></div>
       <div class="funnel-arrow">↓ −${euro(pension)} plan de pensiones</div>
       <div class="funnel-step highlight"><span class="fs-icon">📋</span><span class="fs-label">Base liquidable general</span><span class="fs-value">${euro(baseGeneral)}</span></div>
-      <div class="funnel-arrow">↓ escala estatal y de Madrid · ahorro ${euro(ahorro)}</div>
+      <div class="funnel-arrow">↓ escala estatal y de Madrid · intereses ${euro(ahorro)} · ventas ${euro(ventas)}</div>
       <div class="funnel-step"><span class="fs-icon">🏛️</span><span class="fs-label">Cuota íntegra</span><span class="fs-value">${euro(cuotaIntegra)}</span></div>
       <div class="funnel-arrow">↓ −${euro(dedDona)} donaciones · −${euro(dedPartido)} partido</div>
       <div class="funnel-step highlight"><span class="fs-icon">✅</span><span class="fs-label">Impuesto estimado</span><span class="fs-value">${euro(cuotaLiquida)}</span></div>
