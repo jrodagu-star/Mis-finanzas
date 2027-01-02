@@ -132,6 +132,14 @@
     .funnel-step .fs-value { font-weight: 700; font-size: .88rem; }
     .funnel-step.highlight { border-color: var(--accent); background: rgba(108,99,255,.08); }
     .funnel-step.result-pos { border-color: var(--green); background: rgba(34,197,94,.08); }
+    .funnel-step.result-neg { border-color: var(--red); background: rgba(239,68,68,.08); }
+    .est-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0; }
+    .est-btn { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-size: .85rem; font-weight: 700; cursor: pointer; }
+    .est-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .est-grid label { display: block; font-size: .72rem; color: var(--muted); margin-bottom: 4px; }
+    .est-grid input { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 9px; font-size: .85rem; }
+    .est-note { font-size: .75rem; color: var(--muted); line-height: 1.45; margin-bottom: 12px; }
+    .est-check { display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--muted); margin-bottom: 12px; }
     .funnel-arrow { text-align: center; color: var(--muted); font-size: .72rem; padding: 0; }
 
     table { width: 100%; border-collapse: collapse; font-size: .83rem; }
@@ -676,6 +684,15 @@ function renderTaxEstimate(year, kind) {
   const note = kind === 'estimacion'
     ? 'Cifras provisionales con las nóminas y los ingresos registrados hasta ahora. No es el borrador de Hacienda.'
     : 'Simulacro con las nóminas y los ingresos registrados del año. Sirve para revisar el borrador, no sustituye el de Hacienda.';
+  const ss = nominas.reduce((s, n) => s + (Number(n.ss) || 0), 0);
+  const colegio = txs.filter(t => t.type === 'GASTO' && t.cat === 'Colegios profesionales').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const donaciones = txs.filter(t => t.type === 'GASTO' && t.cat === 'Donaciones').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const ahorro = txs.filter(t => t.type === 'INGRESO' && t.cat === 'Inversiones y dividendos').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const pensionInfo = pensionContributions(year);
+  const saleInfo = investmentSaleResult(year);
+  const saved = readEstimateInputs(year);
+  const monthsWithPay = monthKeys.length;
+  const canProject = kind === 'estimacion' && monthsWithPay > 0 && monthsWithPay < 12;
   panel.innerHTML = `
     <div class="banner banner-yellow">
       <div class="banner-icon">${kind === 'estimacion' ? '📈' : '📝'}</div>
@@ -715,6 +732,187 @@ function renderTaxEstimate(year, kind) {
         <div><div class="label">Total ${year}</div><div class="note">Bruto ${euro(bruto)}</div></div>
         <div style="text-align:right"><div class="value">${euro(irpf)}</div><div class="note">${pctIrpf(irpf, bruto)} del bruto anual</div></div>
       </div>
+    </div>
+    <div class="est-actions">
+      <button type="button" class="est-btn" onclick="toggleTaxEstimate(${year})">Estimar devolución o pago</button>
+    </div>
+    <div class="box" id="tax-est-${year}" hidden>
+      <h3><span class="dot" style="background:var(--green)"></span> Estimación aproximada · ejercicio ${year}</h3>
+      <p class="est-note">Cálculo orientativo con la escala de Madrid, las nóminas, el plan de pensiones y las ventas de Inversiones. Puedes corregir los importes. No sustituye el borrador ni la declaración de Hacienda.</p>
+      ${canProject ? `<label class="est-check"><input type="checkbox" id="est-project-${year}" ${saved.project ? 'checked' : ''} onchange="runTaxEstimate(${year})"> Proyectar el resto del año con la media de las nóminas registradas</label>` : ''}
+      <div class="est-grid">
+        <div><label for="est-ss-${year}">Seguridad Social de las nóminas registradas</label><input type="number" step="0.01" min="0" id="est-ss-${year}" value="${saved.ss ?? ss.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-colegio-${year}">Colegio profesional</label><input type="number" step="0.01" min="0" id="est-colegio-${year}" value="${saved.colegio ?? (colegio || 241).toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-pension-${year}">Plan de pensiones aportado</label><input type="number" step="0.01" min="0" max="1500" id="est-pension-${year}" value="${saved.pensionTouched ? saved.pension : pensionInfo.amount.toFixed(2)}" oninput="markEstimateTouched(${year}, 'pension'); runTaxEstimate(${year})"></div>
+        <div><label for="est-piso-${year}">Imputación del piso</label><input type="number" step="0.01" min="0" id="est-piso-${year}" value="${saved.piso ?? 596}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-ahorro-${year}">Intereses y dividendos</label><input type="number" step="0.01" min="0" id="est-ahorro-${year}" value="${saved.ahorro ?? ahorro.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-ventas-${year}">Ganancias o pérdidas por ventas</label><input type="number" step="0.01" id="est-ventas-${year}" value="${saved.ventasTouched ? saved.ventas : saleInfo.net.toFixed(2)}" oninput="markEstimateTouched(${year}, 'ventas'); runTaxEstimate(${year})"></div>
+        <div><label for="est-dona-${year}">Donaciones</label><input type="number" step="0.01" min="0" id="est-dona-${year}" value="${saved.dona ?? donaciones.toFixed(2)}" oninput="runTaxEstimate(${year})"></div>
+        <div><label for="est-partido-${year}">Cuotas a partido político</label><input type="number" step="0.01" min="0" id="est-partido-${year}" value="${saved.partido ?? 0}" oninput="runTaxEstimate(${year})"></div>
+      </div>
+      <div id="tax-est-result-${year}"></div>
+    </div>`;
+  panel.dataset.bruto = String(bruto);
+  panel.dataset.ss = String(ss);
+  panel.dataset.irpf = String(irpf);
+  panel.dataset.months = String(monthsWithPay);
+  if (saved.open) {
+    const box = document.getElementById('tax-est-' + year);
+    if (box) box.hidden = false;
+    runTaxEstimate(year);
+  }
+}
+
+const EST_STATE_SCALE = [[12450, 0.095], [20200, 0.12], [35200, 0.15], [60000, 0.185], [300000, 0.225], [Infinity, 0.245]];
+const EST_MADRID_SCALE = [[13362.22, 0.085], [19004.63, 0.107], [35425.68, 0.128], [57320.40, 0.174], [Infinity, 0.205]];
+const EST_SAVE_SCALE = [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [Infinity, 0.30]];
+
+function scaleTax(base, brackets) {
+  let tax = 0;
+  let prev = 0;
+  const amount = Math.max(0, Number(base) || 0);
+  for (const [upTo, rate] of brackets) {
+    if (amount <= prev) break;
+    tax += (Math.min(amount, upTo) - prev) * rate;
+    prev = upTo;
+  }
+  return tax;
+}
+
+function cuotaGeneralMadrid(base) {
+  const b = Math.max(0, Number(base) || 0);
+  const estatal = scaleTax(b, EST_STATE_SCALE) - scaleTax(Math.min(b, 5550), EST_STATE_SCALE);
+  const madrid = scaleTax(b, EST_MADRID_SCALE) - scaleTax(Math.min(b, 5956.65), EST_MADRID_SCALE);
+  return Math.max(0, estatal + madrid);
+}
+
+function donationDeduction(amount) {
+  const n = Math.max(0, Number(amount) || 0);
+  return Math.min(n, 250) * 0.75 + Math.max(0, n - 250) * 0.35;
+}
+
+function readEstimateInputs(year) {
+  try { return JSON.parse(localStorage.getItem('hac_irpf_est_' + year) || '{}') || {}; }
+  catch (e) { return {}; }
+}
+
+function numInput(id) {
+  const n = Number(document.getElementById(id)?.value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function signedInput(id) {
+  const n = Number(document.getElementById(id)?.value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function markEstimateTouched(year, field) {
+  const saved = readEstimateInputs(year);
+  saved[field + 'Touched'] = true;
+  saved[field] = field === 'ventas' ? signedInput('est-ventas-' + year) : numInput('est-pension-' + year);
+  localStorage.setItem('hac_irpf_est_' + year, JSON.stringify(saved));
+}
+
+function pensionContributions(year) {
+  const positions = readJson('inv_positions');
+  const ids = new Set((Array.isArray(positions) ? positions : []).filter(p => p.tipo === 'PP').map(p => Number(p.id)));
+  const txs = readJson('inv_transactions');
+  const amount = (Array.isArray(txs) ? txs : []).reduce((sum, tx) => {
+    if (!ids.has(Number(tx.positionId))) return sum;
+    if (!String(tx.datetime || '').startsWith(String(year))) return sum;
+    if (tx.side === 'sell' || tx.side === 'transfer_out' || tx.isSell) return sum;
+    return sum + Math.abs(Number(tx.totalCost) || Number(tx.aportacion) || 0);
+  }, 0);
+  return { amount };
+}
+
+function investmentSaleResult(year) {
+  const txs = readJson('inv_transactions');
+  let gains = 0;
+  let losses = 0;
+  (Array.isArray(txs) ? txs : []).forEach(tx => {
+    if (!String(tx.datetime || '').startsWith(String(year))) return;
+    if (tx.side === 'transfer_out' || tx.side === 'transfer_in' || tx.isTransfer) return;
+    if (!(tx.side === 'sell' || tx.isSell)) return;
+    const basis = Number(tx.costBasis);
+    if (!Number.isFinite(basis)) return;
+    const proceeds = Math.abs(Number(tx.totalCost) || Number(tx.gross) || 0);
+    const result = proceeds - basis;
+    if (result >= 0) gains += result;
+    else losses += -result;
+  });
+  return { gains, losses, net: gains - losses };
+}
+
+function toggleTaxEstimate(year) {
+  const box = document.getElementById('tax-est-' + year);
+  if (!box) return;
+  box.hidden = !box.hidden;
+  const saved = readEstimateInputs(year);
+  saved.open = !box.hidden;
+  localStorage.setItem('hac_irpf_est_' + year, JSON.stringify(saved));
+  if (!box.hidden) runTaxEstimate(year);
+}
+
+function runTaxEstimate(year) {
+  const panel = document.getElementById('panel-' + year);
+  const result = document.getElementById('tax-est-result-' + year);
+  if (!panel || !result) return;
+  const months = Number(panel.dataset.months) || 0;
+  const project = !!document.getElementById('est-project-' + year)?.checked;
+  const factor = project && months > 0 && months < 12 ? 12 / months : 1;
+  const bruto = (Number(panel.dataset.bruto) || 0) * factor;
+  const retenido = (Number(panel.dataset.irpf) || 0) * factor;
+  if (!(bruto > 0) && !(retenido > 0)) {
+    result.innerHTML = `<p class="est-note">No hay nóminas registradas en ${year}, así que todavía no se puede estimar la devolución o el pago.</p>`;
+    return;
+  }
+  const ss = numInput('est-ss-' + year) * factor;
+  const colegio = numInput('est-colegio-' + year);
+  const pension = Math.min(1500, numInput('est-pension-' + year));
+  const piso = numInput('est-piso-' + year);
+  const ahorro = numInput('est-ahorro-' + year);
+  const ventas = signedInput('est-ventas-' + year);
+  const baseAhorro = Math.max(0, ahorro + ventas);
+  const dona = numInput('est-dona-' + year);
+  const partido = numInput('est-partido-' + year);
+  const rendimiento = Math.max(0, bruto - ss - colegio - 2000);
+  const baseGeneral = Math.max(0, rendimiento + piso - pension);
+  const cuotaGeneral = cuotaGeneralMadrid(baseGeneral);
+  const cuotaAhorro = scaleTax(baseAhorro, EST_SAVE_SCALE);
+  const cuotaIntegra = cuotaGeneral + cuotaAhorro;
+  const dedDona = Math.min(donationDeduction(dona), baseGeneral * 0.10);
+  const dedPartido = Math.min(partido, 600) * 0.20;
+  const cuotaLiquida = Math.max(0, cuotaIntegra - dedDona - dedPartido);
+  const resultado = retenido - cuotaLiquida;
+  const devolucion = resultado >= 0;
+  const prev = readEstimateInputs(year);
+  localStorage.setItem('hac_irpf_est_' + year, JSON.stringify({
+    open: true, project, ss: numInput('est-ss-' + year), colegio, pension, piso, ahorro, ventas, dona, partido,
+    pensionTouched: !!prev.pensionTouched, ventasTouched: !!prev.ventasTouched,
+  }));
+  const titulo = devolucion ? 'Te devolverían aproximadamente' : 'Tendrías que pagar aproximadamente';
+  result.innerHTML = `
+    <div class="banner ${devolucion ? 'banner-green' : 'banner-yellow'}" style="margin-bottom:12px">
+      <div class="banner-icon">${devolucion ? '💚' : '💶'}</div>
+      <div style="flex:1">
+        <div style="font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px">Resultado aproximado</div>
+        <div class="banner-title ${devolucion ? 'green' : 'yellow'}">${titulo} ${euro(Math.abs(resultado))}</div>
+        <div class="banner-sub">${project ? 'Incluye la proyección de las nóminas que faltan. ' : ''}Retenciones ${euro(retenido)} · impuesto estimado ${euro(cuotaLiquida)}</div>
+      </div>
+    </div>
+    <div class="funnel">
+      <div class="funnel-step"><span class="fs-icon">💼</span><span class="fs-label">Salario bruto${project ? ' proyectado' : ''}</span><span class="fs-value">${euro(bruto)}</span></div>
+      <div class="funnel-arrow">↓ −${euro(ss)} SS · −${euro(colegio)} colegio · −2.000 € otros gastos</div>
+      <div class="funnel-step"><span class="fs-icon">📊</span><span class="fs-label">Rendimiento neto + piso</span><span class="fs-value">${euro(rendimiento + piso)}</span></div>
+      <div class="funnel-arrow">↓ −${euro(pension)} plan de pensiones</div>
+      <div class="funnel-step highlight"><span class="fs-icon">📋</span><span class="fs-label">Base liquidable general</span><span class="fs-value">${euro(baseGeneral)}</span></div>
+      <div class="funnel-arrow">↓ escala estatal y de Madrid · intereses ${euro(ahorro)} · ventas ${euro(ventas)}</div>
+      <div class="funnel-step"><span class="fs-icon">🏛️</span><span class="fs-label">Cuota íntegra</span><span class="fs-value">${euro(cuotaIntegra)}</span></div>
+      <div class="funnel-arrow">↓ −${euro(dedDona)} donaciones · −${euro(dedPartido)} partido</div>
+      <div class="funnel-step highlight"><span class="fs-icon">✅</span><span class="fs-label">Impuesto estimado</span><span class="fs-value">${euro(cuotaLiquida)}</span></div>
+      <div class="funnel-arrow">↓ −${euro(retenido)} ya retenido en nómina</div>
+      <div class="funnel-step ${devolucion ? 'result-pos' : 'result-neg'}"><span class="fs-icon">${devolucion ? '💚' : '📤'}</span><span class="fs-label"><strong>${devolucion ? 'RESULTADO: DEVOLUCIÓN' : 'RESULTADO: A PAGAR'}</strong></span><span class="fs-value" style="color:${devolucion ? 'var(--green)' : 'var(--red)'}">${euro(Math.abs(resultado))}</span></div>
     </div>`;
 }
 
