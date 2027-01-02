@@ -65,7 +65,7 @@
     .annual-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
     .annual-panel canvas { max-width: 100%; }
     .annual-panel h3 { font-size: .78rem; color: var(--muted); margin-bottom: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-    .annual-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .annual-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; align-items: start; }
     .annual-split-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
     .annual-split-card .asc-label { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
     .annual-split-card .asc-value { font-size: 1.15rem; font-weight: 700; }
@@ -84,6 +84,20 @@
     .annual-row .ar-name { color: var(--text); }
     .annual-row .ar-meta { color: var(--muted); font-size: .72rem; }
     .annual-empty { color: var(--muted); font-size: .82rem; padding: 8px 0; }
+    .annual-expand { border-bottom: 1px solid var(--border); }
+    .annual-expand > summary { list-style: none; cursor: pointer; }
+    .annual-expand > summary::-webkit-details-marker { display: none; }
+    .annual-expand-body { padding: 0 0 8px 8px; }
+    .annual-nomina-pay { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+    .annual-nomina-pay > div { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .annual-nomina-pay .pay-label { font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .annual-nomina-pay .pay-value { font-size: .92rem; font-weight: 700; white-space: nowrap; }
+    .ahorro-actions { margin-bottom: 14px; }
+    .ahorro-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+    .ahorro-card h3 { font-size: .82rem; margin-bottom: 8px; }
+    .ahorro-card p, .ahorro-card li { font-size: .82rem; color: var(--muted); line-height: 1.45; }
+    .ahorro-card ul { margin: 6px 0 0 18px; }
+    .ahorro-card strong { color: var(--text); }
     @media (max-width: 900px) {
       .annual-grid, .annual-split { grid-template-columns: minmax(0, 1fr); }
     }
@@ -241,6 +255,7 @@
   <div class="sidebar-section">Vistas</div>
   <div class="nav-item active" data-view="resumen"><span class="icon">🏠</span> Resumen</div>
   <div class="nav-item" data-view="resumen-anual"><span class="icon">📆</span> Resumen anual</div>
+  <div class="nav-item" data-view="ahorro"><span class="icon">💡</span> Ahorro</div>
   <div class="nav-item" data-view="transacciones"><span class="icon">📋</span> Transacciones</div>
   <div class="nav-item" data-view="categorias"><span class="icon">🏷️</span> Por Categoría</div>
   <div class="nav-item" data-view="importar"><span class="icon">📥</span> Importar CSV</div>
@@ -320,6 +335,18 @@
             <h3>Categorías seleccionadas</h3>
             <canvas id="chart-annual-gastos" height="180"></canvas>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AHORRO -->
+    <div class="view" id="view-ahorro">
+      <div class="ahorro-actions">
+        <button type="button" class="add-btn" onclick="runSavingsAnalysis()">Hacer análisis inteligente</button>
+      </div>
+      <div id="ahorro-result">
+        <div class="ahorro-card">
+          <p>Pulsa <strong>Hacer análisis inteligente</strong> para revisar ingresos, gastos, suscripciones y cargos recurrentes.</p>
         </div>
       </div>
     </div>
@@ -2512,7 +2539,7 @@ function updatePeriodUI() {
     : (period.allTime ? 'Todo el tiempo' : MONTHS_ES[period.month] + ' ' + period.year);
   document.getElementById('btn-all').classList.toggle('active', period.allTime && !rangeOnTx);
   const periodNav = document.querySelector('.period-nav');
-  if (periodNav) periodNav.style.display = activeView === 'resumen-anual' ? 'none' : '';
+  if (periodNav) periodNav.style.display = (activeView === 'resumen-anual' || activeView === 'ahorro') ? 'none' : '';
 }
 function onTxDateFilterInput() {
   updatePeriodUI();
@@ -2543,7 +2570,7 @@ function periodTxs() { return txs.filter(inPeriod); }
 // ─────────────────────────────────────────────
 //  NAVEGACIÓN
 // ─────────────────────────────────────────────
-const VIEW_TITLES = { resumen:'Resumen', 'resumen-anual':'Resumen anual', transacciones:'Transacciones', categorias:'Por Categoría', importar:'Importar CSV', esperados:'Gastos esperados' };
+const VIEW_TITLES = { resumen:'Resumen', 'resumen-anual':'Resumen anual', ahorro:'Ahorro', transacciones:'Transacciones', categorias:'Por Categoría', importar:'Importar CSV', esperados:'Gastos esperados' };
 let activeView = 'resumen';
 
 document.querySelectorAll('.nav-item').forEach(el => {
@@ -2579,6 +2606,7 @@ document.addEventListener('keydown', e => {
 function renderActiveView() {
   if (activeView === 'resumen')            renderResumen();
   else if (activeView === 'resumen-anual') renderResumenAnual();
+  else if (activeView === 'ahorro') renderAhorro();
   else if (activeView === 'transacciones') renderTransacciones();
   else if (activeView === 'categorias')    renderCategorias();
   else if (activeView === 'esperados')     renderEsperados();
@@ -2795,6 +2823,128 @@ function groupByCat(list) {
   return map;
 }
 
+function nominasOfYear(year) {
+  try {
+    const list = JSON.parse(localStorage.getItem('nom_nominas') || '[]');
+    return Array.isArray(list) ? list.filter(n => String(n.fecha || '').startsWith(String(year))) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function payrollYearSummaryHtml(year) {
+  const list = nominasOfYear(year);
+  if (!list.length) {
+    return `<div class="asc-meta" style="margin-top:8px">Sin nóminas registradas en ${year} para ver bruto y neto.</div>`;
+  }
+  const bruto = list.reduce((s, n) => s + (Number(n.bruto) || 0), 0);
+  const neto = list.reduce((s, n) => s + (Number(n.neto) || 0), 0);
+  return `<div class="annual-nomina-pay">
+    <div><div class="pay-label">Bruto</div><div class="pay-value">${fmt(bruto)}</div></div>
+    <div><div class="pay-label">Neto</div><div class="pay-value" style="color:var(--green)">${fmt(neto)}</div></div>
+  </div>
+  <div class="asc-meta">${list.length} nómina${list.length === 1 ? '' : 's'} del año</div>`;
+}
+
+function renderAhorro() {
+  const box = document.getElementById('ahorro-result');
+  if (box && !box.dataset.ready) {
+    box.innerHTML = `<div class="ahorro-card"><p>Pulsa <strong>Hacer análisis inteligente</strong> para revisar ingresos, gastos, suscripciones y cargos recurrentes.</p></div>`;
+  }
+}
+
+function median(nums) {
+  const a = nums.filter(n => Number.isFinite(n)).slice().sort((x, y) => x - y);
+  if (!a.length) return 0;
+  const mid = Math.floor(a.length / 2);
+  return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+}
+
+function runSavingsAnalysis() {
+  const box = document.getElementById('ahorro-result');
+  if (!box) return;
+  box.dataset.ready = '1';
+
+  const years = [...new Set(txs.map(t => String(t.date || '').slice(0, 4)).filter(Boolean))].sort();
+  const year = years.includes(String(new Date().getFullYear()))
+    ? new Date().getFullYear()
+    : Number(years[years.length - 1] || new Date().getFullYear());
+  const yearTxs = txs.filter(t => String(t.date || '').startsWith(String(year)));
+  const ingresos = yearTxs.filter(t => t.type === 'INGRESO').reduce((s, t) => s + txAmount(t), 0);
+  const gastos = yearTxs.filter(t => t.type === 'GASTO').reduce((s, t) => s + txAmount(t), 0);
+  const balance = ingresos - gastos;
+  const tasa = ingresos > 0 ? balance / ingresos * 100 : 0;
+
+  const gastoMap = groupByCat(yearTxs.filter(t => t.type === 'GASTO'));
+  const topCats = Object.keys(gastoMap).sort((a, b) => gastoMap[b].amount - gastoMap[a].amount).slice(0, 5);
+
+  const discretionary = ['Ocio y entretenimiento', 'Restaurantes y cafés', 'Tecnología', 'Viajes', 'Ropa y calzado', 'Belleza y cuidado'];
+  const discTotal = discretionary.reduce((s, c) => s + (gastoMap[c]?.amount || 0), 0);
+
+  const subs = yearTxs.filter(t => t.type === 'GASTO' && t.sub);
+  const subMap = {};
+  subs.forEach(t => {
+    const key = t.desc || 'Suscripción';
+    if (!subMap[key]) subMap[key] = { amount: 0, count: 0, last: '' };
+    subMap[key].amount += txAmount(t);
+    subMap[key].count++;
+    if (!subMap[key].last || t.date > subMap[key].last) subMap[key].last = t.date;
+  });
+  const subRows = Object.keys(subMap).sort((a, b) => subMap[b].amount - subMap[a].amount);
+  const subTotal = subs.reduce((s, t) => s + txAmount(t), 0);
+
+  const byDesc = {};
+  yearTxs.filter(t => t.type === 'GASTO').forEach(t => {
+    const key = (t.desc || '').trim() || 'Sin descripción';
+    if (!byDesc[key]) byDesc[key] = [];
+    byDesc[key].push(t);
+  });
+  const strange = [];
+  Object.keys(byDesc).forEach(desc => {
+    const list = byDesc[desc];
+    if (list.length < 3) return;
+    const amounts = list.map(txAmount);
+    const med = median(amounts);
+    if (!(med > 0)) return;
+    const last = list.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1);
+    const lastAmt = txAmount(last);
+    if (lastAmt > med * 1.35 || lastAmt < med * 0.65) {
+      strange.push({ desc, med, lastAmt, lastDate: last.date, count: list.length });
+    }
+  });
+  strange.sort((a, b) => Math.abs(b.lastAmt - b.med) - Math.abs(a.lastAmt - a.med));
+
+  const tips = [];
+  if (ingresos <= 0) tips.push('No hay ingresos registrados este año, así que el margen de ahorro no se puede medir todavía.');
+  else if (tasa < 10) tips.push(`La tasa de ahorro de ${year} es ${fmtPct(tasa)}. Hay margen si los gastos bajan aunque sea un poco respecto a los ingresos.`);
+  else tips.push(`La tasa de ahorro de ${year} es ${fmtPct(tasa)}. El margen está en los gastos que más pesan, no en recortar a ciegas.`);
+  if (discTotal > 0 && gastos > 0) {
+    tips.push(`Ocio, restaurantes, tecnología, viajes, ropa y cuidado suman ${fmt(discTotal)} (${fmtPct(discTotal / gastos * 100)} de los gastos). Ahí suele haber más margen que en vivienda o suministros.`);
+  }
+  if (subTotal > 0) tips.push(`Las suscripciones marcadas suman ${fmt(subTotal)} en ${year}. Conviene repasar una a una si todavía las usas.`);
+  if (strange.length) tips.push(`Hay ${strange.length} cargo${strange.length === 1 ? '' : 's'} recurrente${strange.length === 1 ? '' : 's'} cuyo último importe se aleja de lo habitual.${strange.length > 8 ? ' Abajo se ven los 8 que más se alejan.' : ''}`);
+  if (!tips.length) tips.push('Con los datos actuales no aparece un margen claro. Revisa igualmente las suscripciones.');
+
+  box.innerHTML = `
+    <div class="ahorro-card">
+      <h3>Margen de mejora · ${year}</h3>
+      <p>Ingresos <strong>${fmt(ingresos)}</strong> · Gastos <strong>${fmt(gastos)}</strong> · Balance <strong>${fmt(balance)}</strong> · Ahorro <strong>${fmtPct(tasa)}</strong></p>
+      <ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul>
+    </div>
+    <div class="ahorro-card">
+      <h3>Gastos que más pesan</h3>
+      ${topCats.length ? `<ul>${topCats.map(c => `<li><strong>${escapeHtml(c)}</strong>: ${fmt(gastoMap[c].amount)} · ${gastoMap[c].count} movimientos</li>`).join('')}</ul>` : '<p>No hay gastos en este año.</p>'}
+    </div>
+    <div class="ahorro-card">
+      <h3>Suscripciones: ¿siguen haciendo falta?</h3>
+      ${subRows.length ? `<ul>${subRows.map(name => `<li><strong>${escapeHtml(name)}</strong>: ${fmt(subMap[name].amount)} en ${subMap[name].count} cargo${subMap[name].count === 1 ? '' : 's'} · último ${escapeHtml(subMap[name].last)}</li>`).join('')}</ul>` : '<p>No hay gastos marcados como suscripción en este año.</p>'}
+    </div>
+    <div class="ahorro-card">
+      <h3>Cargos recurrentes extraños</h3>
+      ${strange.length ? `<ul>${strange.slice(0, 8).map(s => `<li><strong>${escapeHtml(s.desc)}</strong>: lo habitual es ${fmt(s.med)} y el último cargo (${escapeHtml(s.lastDate)}) fue ${fmt(s.lastAmt)} · ${s.count} veces</li>`).join('')}</ul>` : '<p>No hay cargos repetidos cuyo último importe se salga de lo habitual.</p>'}
+    </div>`;
+}
+
 function renderResumenAnual() {
   populateAnnualYearSelect();
   const yearTxs = txsInYear(annualSummaryYear);
@@ -2834,6 +2984,7 @@ function renderResumenAnual() {
           <div class="asc-label">Nómina</div>
           <div class="asc-value" style="color:var(--green)">${fmt(nomina)}</div>
           <div class="asc-meta">${nominaTxs.length} op. · ${fmtPct(pctNomina)} de los ingresos</div>
+          ${payrollYearSummaryHtml(annualSummaryYear)}
         </div>
         <div class="annual-split-card">
           <div class="asc-label">Otros conceptos</div>
@@ -2846,10 +2997,23 @@ function renderResumenAnual() {
         <div class="amount-ing">${fmt(ingresos)}</div>
       </div>
       ${otrosKeys.length ? `<div style="margin-top:12px;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Detalle de otros conceptos</div>` : ''}
-      ${otrosKeys.map(k => `<div class="annual-row">
+      ${otrosKeys.map(k => {
+        const row = `<div class="annual-row">
         <div><div class="ar-name">${catPill(k, 'INGRESO')}</div><div class="ar-meta">${otrosMap[k].count} op. · ${fmtPct(otrosIng ? (otrosMap[k].amount / otrosIng * 100) : 0)} de otros conceptos</div></div>
         <div class="amount-ing">${fmt(otrosMap[k].amount)}</div>
-      </div>`).join('')}`;
+      </div>`;
+        if (k !== 'Otros ingresos') return row;
+        const moves = otrosIngTxs.filter(t => (t.cat || 'Otros ingresos') === 'Otros ingresos')
+          .slice()
+          .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        return `<details class="annual-expand">
+          <summary>${row}</summary>
+          <div class="annual-expand-body">${moves.map(t => `<div class="annual-row">
+            <div><div class="ar-name">${escapeHtml(t.desc || 'Sin descripción')}</div><div class="ar-meta">${escapeHtml(t.date || '')}</div></div>
+            <div class="amount-ing">${fmt(txAmount(t))}</div>
+          </div>`).join('') || '<div class="annual-empty">Sin movimientos.</div>'}</div>
+        </details>`;
+      }).join('')}`;
   }
 
   const gastoMap = groupByCat(gastosTxs);
@@ -4020,6 +4184,7 @@ function _initContabilidad() {
     const activeView = document.querySelector('.nav-item.active')?.dataset?.view || 'resumen';
     if (activeView === 'transacciones') renderTransacciones();
     else if (activeView === 'resumen-anual') renderResumenAnual();
+    else if (activeView === 'ahorro') renderAhorro();
     else if (activeView === 'categorias') renderCategorias();
     else if (activeView === 'esperados') renderEsperados();
     else renderResumen();

@@ -207,7 +207,14 @@
     }
     .detalle-pos-card.pos-active .detalle-pos-name { color: var(--green); }
     .detalle-pos-card.pos-inactive .detalle-pos-name { color: var(--red); }
+    .detalle-pos-card.antigua-compacta { padding: 7px 10px; }
+    .detalle-pos-card.antigua-compacta .detalle-pos-name { margin-bottom: 2px; }
     .detalle-pos-name { font-size: .8rem; font-weight: 600; line-height: 1.3; margin-bottom: 6px; }
+    .cash-account-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cash-account-grid label { display: block; font-size: .72rem; color: var(--muted); margin-bottom: 3px; }
+    .cash-account-grid input { width: 100%; }
+    .cash-account-total { margin-top: 8px; font-size: .82rem; font-weight: 700; }
+    @media (max-width: 520px) { .cash-account-grid { grid-template-columns: 1fr; } }
     .tx-mode-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
     .tx-mode-btns .btn { flex: 1; min-width: 110px; font-size: .78rem; padding: 7px 10px; }
     option.pos-active-opt { color: #22c55e; }
@@ -1273,7 +1280,7 @@
     </div>
     <div class="form-row">
       <label>Tipo de activo</label>
-      <select id="f-tipo">
+      <select id="f-tipo" onchange="syncLiquidityEditor(editId ? positions.find(x => x.id === editId) : null)">
         <option value="RV">Renta Variable</option>
         <option value="RF">Renta Fija</option>
         <option value="MIX">Mixto</option>
@@ -1295,11 +1302,16 @@
       <input type="text" id="f-unit-price" inputmode="decimal" placeholder="0,00" autocomplete="off" oninput="syncPositionValueFromUnitPrice()" />
       <div id="f-unit-price-hint" style="font-size:.72rem;color:var(--muted);margin-top:4px"></div>
     </div>
-    <div class="form-row">
+    <div class="form-row" id="f-cash-accounts-row" style="display:none">
+      <label>Liquidez en cada cuenta (€)</label>
+      <div class="cash-account-grid" id="f-cash-accounts"></div>
+      <div class="cash-account-total" id="f-cash-total">Total: 0 €</div>
+    </div>
+    <div class="form-row" id="f-value-row">
       <label>Valor actual (€)</label>
       <input type="number" id="f-value" placeholder="0" oninput="syncPositionUnitPriceFromValue()" />
     </div>
-    <div class="form-row">
+    <div class="form-row" id="f-cost-row">
       <label>Coste de adquisición (€)</label>
       <input type="number" id="f-cost" placeholder="0" />
     </div>
@@ -4556,18 +4568,99 @@ function isPositionActive(pos) {
   return !isDetalleAntigua(pos);
 }
 
+const CASH_ACCOUNTS = ['CaixaBank', 'MyInvestor', 'Renta 4', 'XTB', 'Bit2Me', 'Cash'];
+
+function isAccountLiquidity(pos) {
+  if (!pos || pos.tipo !== 'CASH') return false;
+  const isin = String(pos.isin || '').toUpperCase();
+  return !['USDC', 'USDT', 'DAI'].includes(isin);
+}
+
+function cashAccountsOf(pos) {
+  const saved = pos && pos.cashAccounts && typeof pos.cashAccounts === 'object' ? pos.cashAccounts : null;
+  const out = {};
+  CASH_ACCOUNTS.forEach(name => {
+    const n = saved ? Number(saved[name]) : NaN;
+    out[name] = Number.isFinite(n) && n > 0 ? n : 0;
+  });
+  if (!saved) {
+    const total = Number(pos?.value) || 0;
+    if (total > 0) out.Cash = total;
+  }
+  return out;
+}
+
+function cashAccountSummary(pos) {
+  const accounts = cashAccountsOf(pos);
+  return CASH_ACCOUNTS
+    .filter(name => accounts[name] > 0)
+    .map(name => `${name} ${fmt(accounts[name])}`)
+    .join(' · ');
+}
+
+function cashAccountsTotalFromForm() {
+  return CASH_ACCOUNTS.reduce((sum, name) => {
+    const input = document.getElementById('f-cash-' + name.replace(/\s+/g, '-'));
+    const n = Number(input?.value);
+    return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+  }, 0);
+}
+
+function updateCashAccountsTotal() {
+  const total = cashAccountsTotalFromForm();
+  const el = document.getElementById('f-cash-total');
+  if (el) el.textContent = 'Total: ' + fmt(total);
+  const value = document.getElementById('f-value');
+  const cost = document.getElementById('f-cost');
+  if (value) value.value = total ? total.toFixed(2) : '0';
+  if (cost) cost.value = total ? total.toFixed(2) : '0';
+}
+
+function renderCashAccountFields(pos) {
+  const box = document.getElementById('f-cash-accounts');
+  if (!box) return;
+  const accounts = cashAccountsOf(pos || { value: 0 });
+  box.innerHTML = CASH_ACCOUNTS.map(name => {
+    const id = 'f-cash-' + name.replace(/\s+/g, '-');
+    const val = accounts[name] ? String(accounts[name]) : '';
+    return `<div><label for="${id}">${name}</label><input type="number" id="${id}" min="0" step="0.01" placeholder="" value="${val}" oninput="updateCashAccountsTotal()" /></div>`;
+  }).join('');
+  updateCashAccountsTotal();
+}
+
+function syncLiquidityEditor(pos) {
+  const tipo = document.getElementById('f-tipo')?.value;
+  const probe = pos ? { ...pos, tipo } : { tipo, isin: document.getElementById('f-isin')?.value };
+  const on = isAccountLiquidity(probe);
+  const cashRow = document.getElementById('f-cash-accounts-row');
+  const valueRow = document.getElementById('f-value-row');
+  const costRow = document.getElementById('f-cost-row');
+  if (cashRow) cashRow.style.display = on ? '' : 'none';
+  if (valueRow) valueRow.style.display = on ? 'none' : '';
+  if (costRow) costRow.style.display = on ? 'none' : '';
+  if (on) renderCashAccountFields(pos || { value: Number(document.getElementById('f-value')?.value) || 0 });
+}
+
 function renderDetallePosCard(p, { antigua = false } = {}) {
   const g = pnl(p);
   const closed = antigua || ((Number(p.value) || 0) < 0.01 && (Number(p.cost) || 0) < 0.01);
   const active = isPositionActive(p) && !antigua;
   const statusClass = active ? 'pos-active' : 'pos-inactive';
+  if (antigua) {
+    return `<div class="detalle-pos-card antigua-compacta ${statusClass} closed" id="detalle-card-${p.id}" onclick="selectDetallePosition(${p.id})">
+        <div class="detalle-pos-name">${p.name}</div>
+        <div class="detalle-pos-sub">${p.broker || '–'}</div>
+      </div>`;
+  }
+  const cashBits = isAccountLiquidity(p) ? cashAccountSummary(p) : '';
   return `<div class="detalle-pos-card ${statusClass}${closed ? ' closed' : ''}" id="detalle-card-${p.id}" onclick="selectDetallePosition(${p.id})">
         <div class="detalle-pos-name">${p.name}</div>
         <div class="detalle-pos-row">
           <span class="detalle-pos-value">${fmt(p.value)}</span>
           <span class="detalle-pos-gp" style="color:${g>=0?'var(--green)':'var(--red)'}">${pct(pnlPct(p))}</span>
         </div>
-        <div class="detalle-pos-sub">${p.broker || '–'}${antigua || !active ? ' · inactivo' : ' · activo'} · ${TYPE_LABELS[p.tipo] || p.tipo}</div>
+        <div class="detalle-pos-sub">${p.broker || '–'}${!active ? ' · inactivo' : ' · activo'} · ${TYPE_LABELS[p.tipo] || p.tipo}</div>
+        ${cashBits ? `<div class="detalle-pos-sub">${cashBits}</div>` : ''}
       </div>`;
 }
 
@@ -4652,7 +4745,7 @@ function renderDetalle() {
         <div class="detalle-col-icon ${String(tipo).toLowerCase()}">${icon}</div>
         <div class="detalle-col-meta">
           <div class="detalle-col-title">${TYPE_LABELS[tipo] || tipo}</div>
-          <div class="detalle-col-count">${n} posición${n === 1 ? '' : 'es'}</div>
+          <div class="detalle-col-count">${n} ${n === 1 ? 'posición' : 'posiciones'}</div>
           <div class="detalle-col-value">${fmt(totalVal)}</div>
         </div>
       </div>
@@ -4667,7 +4760,7 @@ function renderDetalle() {
         <div class="detalle-col-icon antiguas">📦</div>
         <div class="detalle-col-meta">
           <div class="detalle-col-title">Inversiones Antiguas</div>
-          <div class="detalle-col-count">${antiguas.length} posición${antiguas.length === 1 ? '' : 'es'} cerrada${antiguas.length === 1 ? '' : 's'}</div>
+          <div class="detalle-col-count">${antiguas.length} ${antiguas.length === 1 ? 'posición cerrada' : 'posiciones cerradas'}</div>
           <div class="detalle-col-value" style="color:var(--muted)">Sin saldo</div>
         </div>
       </div>
@@ -7582,12 +7675,14 @@ function openModal(id) {
     document.getElementById('f-cost').value = p.cost;
     document.getElementById('f-comment').value = p.comment;
     fillPositionUnitPriceFields(p);
+    syncLiquidityEditor(p);
   } else {
     ['f-name','f-isin','f-region','f-broker','f-comment'].forEach(id=>document.getElementById(id).value='');
     document.getElementById('f-value').value = '';
     document.getElementById('f-cost').value = '';
     document.getElementById('f-tipo').value = 'RV';
     fillPositionUnitPriceFields(null);
+    syncLiquidityEditor(null);
   }
 }
 
@@ -7608,6 +7703,19 @@ function savePosition() {
     comment: document.getElementById('f-comment').value.trim(),
   };
   if (!data.name) return;
+
+  if (isAccountLiquidity({ tipo: data.tipo, isin: data.isin })) {
+    const cashAccounts = {};
+    CASH_ACCOUNTS.forEach(name => {
+      const input = document.getElementById('f-cash-' + name.replace(/\s+/g, '-'));
+      const n = Number(input?.value);
+      cashAccounts[name] = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+    });
+    const total = CASH_ACCOUNTS.reduce((s, name) => s + cashAccounts[name], 0);
+    data.cashAccounts = cashAccounts;
+    data.value = Math.round(total * 100) / 100;
+    data.cost = data.value;
+  }
 
   const editing = editId ? positions.find(p => p.id === editId) : null;
   const qty = positionOpenQtyForEdit(editing);
